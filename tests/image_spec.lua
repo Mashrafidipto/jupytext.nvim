@@ -297,7 +297,12 @@ describe('jupytext.image', function()
     image.render(bufnr)
     assert.are.same(#calls.set, 0)
 
+    -- Even if nvim_get_mode() still reports 'n' right after InsertEnter
+    -- (as Neovim does before ModeChanged n:i), render() must stay hidden
     cur_mode = 'n'
+    image.render(bufnr)
+    assert.are.same(#calls.set, 0)
+
     vim.cmd.doautocmd({ args = { 'InsertLeave' }, mods = { emsg_silent = true } })
     vim.wait(200, function()
       return #calls.set >= 1

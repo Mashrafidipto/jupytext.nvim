@@ -324,7 +324,7 @@ function M.render(bufnr)
   if not M.is_available() then
     return
   end
-  if vim.api.nvim_get_current_buf() == bufnr and is_insert_mode() then
+  if state.in_insert or (vim.api.nvim_get_current_buf() == bufnr and is_insert_mode()) then
     M.hide(bufnr)
     return
   end
@@ -484,7 +484,24 @@ function M.attach(bufnr, ipynb_file, json_lines, _)
   buffers[bufnr] = {
     groups = groups,
     max_height = max_height,
+    in_insert = false,
+    render_pending = false,
   }
+
+  local function schedule_render()
+    local state = buffers[bufnr]
+    if not state or state.render_pending then
+      return
+    end
+    state.render_pending = true
+    vim.schedule(function()
+      local cur = buffers[bufnr]
+      if cur then
+        cur.render_pending = false
+      end
+      M.render(bufnr)
+    end)
+  end
 
   local augroup = vim.api.nvim_create_augroup('JupytextImages' .. bufnr, { clear = true })
   vim.api.nvim_create_autocmd({
@@ -509,6 +526,10 @@ function M.attach(bufnr, ipynb_file, json_lines, _)
     group = augroup,
     buffer = bufnr,
     callback = function()
+      local state = buffers[bufnr]
+      if state then
+        state.in_insert = true
+      end
       M.hide(bufnr)
     end,
   })
@@ -516,9 +537,30 @@ function M.attach(bufnr, ipynb_file, json_lines, _)
     group = augroup,
     buffer = bufnr,
     callback = function()
-      vim.schedule(function()
-        M.render(bufnr)
-      end)
+      local state = buffers[bufnr]
+      if state then
+        state.in_insert = false
+      end
+      schedule_render()
+    end,
+  })
+  vim.api.nvim_create_autocmd('ModeChanged', {
+    group = augroup,
+    buffer = bufnr,
+    callback = function(ev)
+      local state = buffers[bufnr]
+      if not state then
+        return
+      end
+      local new_mode = ev.match:match(':(.+)$') or ''
+      local first = new_mode:sub(1, 1)
+      if first == 'i' or first == 'R' then
+        state.in_insert = true
+        M.hide(bufnr)
+      elseif state.in_insert then
+        state.in_insert = false
+        schedule_render()
+      end
     end,
   })
   vim.api.nvim_create_autocmd('BufWinLeave', {
