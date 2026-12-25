@@ -15,7 +15,7 @@ describe('a URL-specced .ipynb file', function()
     require('tests.testurl').setup()
     vim.cmd('edit ' .. file)
     vim.cmd.write()
-    local json = require('jupytext').get_json(vim.b.jupytest_test_tempfile)
+    local json = require('jupytext').get_json(vim.b.jupytext_test_tempfile)
     assert.are.same(json.metadata.jupytext.formats, 'ipynb,py:light,md:myst')
   end)
 

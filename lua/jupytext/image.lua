@@ -442,7 +442,7 @@ function M.attach(bufnr, ipynb_file, json_lines, _)
     return false
   end
 
-  local max_height = require('jupytext').get_option('image_max_height') or 20
+  local max_height = require('jupytext').get_option('image_max_height', bufnr) or 20
   local max_width = 80
   local wins = vim.fn.win_findbuf(bufnr)
   if #wins > 0 then

@@ -62,4 +62,37 @@ describe('the yaml parser', function()
     local parsed_data = require('jupytext').parse_yaml(lines)
     assert.is_not_nil(parsed_data.jupyter)
   end)
+
+  it('handles comments, plain list items, double quotes, and empty sections', function()
+    local lines = {
+      '# top comment',
+      'empty_section:',
+      'title: "Quoted Title"',
+      'tags:',
+      '  - alpha',
+      '  - beta',
+      'jupytext:',
+      '  text_representation:',
+      '    extension: .md',
+    }
+    local parsed = require('jupytext').parse_yaml(lines)
+    assert.are.same(parsed.title, 'Quoted Title')
+    assert.are.same(parsed.jupytext.text_representation.extension, '.md')
+    assert.is_nil(parsed.empty_section)
+  end)
+
+  it('strips multi-character suffixes and rejects empty YAML headers', function()
+    local j = require('jupytext')
+    local lines = {
+      '(* --- *)',
+      '(* jupytext: *)',
+      '(*   text_representation: *)',
+      '(*     extension: .ml *)',
+      '(* --- *)',
+    }
+    local yaml_lines = j.get_yaml_lines(lines)
+    assert.are.same(yaml_lines[1], 'jupytext:')
+    assert.are.same(j.get_yaml_extension(lines), '.ml')
+    assert.is_nil(j.get_yaml_extension({}))
+  end)
 end)

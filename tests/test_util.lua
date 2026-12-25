@@ -16,7 +16,7 @@ M.notebooks = function(opts)
     end
   end
   if opts and opts.debug then
-    proc = vim.system({ 'tree', '-a', tempdir }):wait()
+    local proc = vim.system({ 'tree', '-a', tempdir }):wait()
     print(proc.stdout)
   end
   return tempdir

@@ -2,11 +2,17 @@ local M = {}
 
 M.check = function()
   vim.health.start('jupytext.nvim')
-  local proc = vim.system({ 'jupytext', '--version' }):wait()
-  if proc.code == 0 then
-    vim.health.ok('jupytext is available')
+  local jupytext_cmd = require('jupytext').get_option('jupytext')
+  local ok, proc = pcall(function()
+    return vim.system({ jupytext_cmd, '--version' }):wait()
+  end)
+  if ok and proc.code == 0 then
+    vim.health.ok('jupytext is available (' .. jupytext_cmd .. ')')
   else
-    vim.health.error('Jupytext is not available', 'Install jupytext via `pip install jupytext`')
+    vim.health.error(
+      'jupytext is not available (' .. tostring(jupytext_cmd) .. ')',
+      'Install jupytext via `pip install jupytext` or set opts.jupytext'
+    )
   end
 
   local has_iron = pcall(require, 'iron.core')

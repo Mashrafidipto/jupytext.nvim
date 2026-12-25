@@ -1,5 +1,3 @@
-local util = require('tests.test_util')
-
 describe('a new .ipynb file', function()
   it('uses the default template file', function()
     require('jupytext').setup({ format = 'markdown', async_write = false })

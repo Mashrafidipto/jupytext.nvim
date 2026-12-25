@@ -40,7 +40,7 @@ M.setup = function()
             if vim.o.cpoptions:find('%+') ~= nil then
               vim.api.nvim_set_option_value('modified', false, { buf = bufnr })
             end
-            vim.b.jupytest_test_tempfile = tempfile
+            vim.b.jupytext_test_tempfile = tempfile
           else
             vim.notify('Failed to write ' .. tempfile, vim.log.levels.ERROR)
           end

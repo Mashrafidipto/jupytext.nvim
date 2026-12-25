@@ -28,16 +28,19 @@ function M.default_new_template()
   local script_path = debug.getinfo(1, 'S').source:sub(2)
   local script_dir = vim.fn.fnamemodify(script_path, ':h')
   local data_dir = vim.uv.fs_realpath(script_dir .. '/../data')
+  if not data_dir then
+    return nil
+  end
   return vim.uv.fs_realpath(data_dir .. '/template.ipynb')
 end
 
--- Plugin options
-M.opts = {
+-- Default plugin options
+local default_opts = {
   jupytext = 'jupytext',
   format = 'markdown',
   update = true,
   filetype = M.get_filetype,
-  new_template = M.default_new_template(),
+  new_template = M.default_new_template() or '',
   sync_patterns = { '*.md', '*.py', '*.jl', '*.R', '*.Rmd', '*.qmd' },
   autosync = true,
   handle_url_schemes = true,
@@ -47,8 +50,11 @@ M.opts = {
   async_write = true, -- undocumented (for testing)
 }
 
+-- Active plugin options
+M.opts = vim.deepcopy(default_opts)
+
 function M.set_iron_keymap(bufnr, metadata)
-  local keymap = M.get_option('iron_send_block')
+  local keymap = M.get_option('iron_send_block', bufnr)
   if type(keymap) == 'string' and keymap ~= '' then
     vim.keymap.set('n', keymap, function()
       require('jupytext.iron').send_block(bufnr, metadata)
@@ -58,8 +64,9 @@ end
 
 M.setup = function(opts)
   opts = opts or {}
+  M.opts = vim.deepcopy(default_opts)
   for key, value in pairs(opts) do
-    if M.opts[key] == nil then
+    if default_opts[key] == nil then
       vim.notify('Invalid option for jupytext.nvim: ' .. key, vim.log.levels.ERROR)
     end
     M.opts[key] = value
@@ -87,10 +94,10 @@ M.setup = function(opts)
       local metadata, json_lines = M.open_notebook(ipynb_file, bufnr)
       local stat = vim.uv.fs_stat(ipynb_file)
       if stat then
-        vim.b.mtime = stat.mtime
+        vim.b[bufnr].mtime = stat.mtime
       else
         -- we're not dealing with an actual local file
-        vim.b.jupytext_autosync = false
+        vim.b[bufnr].jupytext_autosync = false
       end
       -- Local autocommands to handle two-way sync
       local buf_augroup = 'JupytextPlugin' .. bufnr
@@ -105,23 +112,26 @@ M.setup = function(opts)
             args = { 'BufWritePre', bufargs.file },
             mods = { emsg_silent = true },
           })
-          local format = M.get_option('format')
+          local function fire_write_post()
+            vim.cmd.doautocmd({
+              args = { 'BufWritePost', bufargs.file },
+              mods = { emsg_silent = true },
+            })
+          end
+          local format = M.get_option('format', bufnr)
           if (format ~= 'ipynb') and (bufargs.file:sub(-6) == '.ipynb') then
-            M.write_notebook(bufargs.file, metadata, bufnr)
+            M.write_notebook(bufargs.file, metadata, bufnr, fire_write_post)
           else -- write without conversion
             local success = M.write_buffer(bufargs.file, bufnr)
             if success and (vim.o.cpoptions:find('%+') ~= nil) then
               vim.api.nvim_set_option_value('modified', false, { buf = bufnr })
             end
+            fire_write_post()
           end
-          vim.cmd.doautocmd({
-            args = { 'BufWritePost', bufargs.file },
-            mods = { emsg_silent = true },
-          })
         end,
       })
 
-      if stat and M.get_option('autosync') and M.is_paired(metadata) then
+      if stat and M.get_option('autosync', bufnr) and M.is_paired(metadata) then
         vim.api.nvim_set_option_value('autoread', true, { buf = bufnr })
         -- We need autoread to be true, because every save will trigger an
         -- update event from the `.ipynb` file being rewritten in the
@@ -137,7 +147,7 @@ M.setup = function(opts)
       end
 
       M.set_iron_keymap(bufnr, metadata)
-      if M.get_option('images') then
+      if M.get_option('images', bufnr) then
         require('jupytext.image').attach(bufnr, ipynb_file, json_lines, metadata)
       end
       vim.cmd.doautocmd({ args = { 'BufReadPost', ipynb_file }, mods = { emsg_silent = true } })
@@ -145,9 +155,10 @@ M.setup = function(opts)
   })
 
   -- autocommands for plain text files
-  if M.get_option('autosync') and (#M.opts.sync_patterns > 0) then
+  local sync_patterns = M.get_option('sync_patterns')
+  if M.get_option('autosync') and (#sync_patterns > 0) then
     vim.api.nvim_create_autocmd('CursorHold', {
-      pattern = M.opts.sync_patterns,
+      pattern = sync_patterns,
       desc = 'Periodically check if Jupytext has updated paired files in the background',
       group = augroup,
       callback = function()
@@ -157,12 +168,16 @@ M.setup = function(opts)
 
     vim.api.nvim_create_autocmd('BufReadPre', {
 
-      pattern = M.opts.sync_patterns,
+      pattern = sync_patterns,
       desc = 'Make sure paired Jupytext files are synced before reading',
       group = augroup,
 
       callback = function(args)
-        local ipynb_file = args.file:match('^(.+)%.%w+$') .. '.ipynb'
+        local stem = args.file:match('^(.+)%.%w+$')
+        if not stem then
+          return
+        end
+        local ipynb_file = stem .. '.ipynb'
         if M._file_exists(ipynb_file) then
           M.sync(ipynb_file)
           print('Synced with "' .. ipynb_file .. '" via jupytext')
@@ -172,12 +187,16 @@ M.setup = function(opts)
 
     vim.api.nvim_create_autocmd('BufWritePost', {
 
-      pattern = M.opts.sync_patterns,
+      pattern = sync_patterns,
       desc = 'Make sure paired Jupytext files are synced after writing',
       group = augroup,
 
       callback = function(args)
-        local ipynb_file = args.file:match('^(.+)%.%w+$') .. '.ipynb'
+        local stem = args.file:match('^(.+)%.%w+$')
+        if not stem then
+          return
+        end
+        local ipynb_file = stem .. '.ipynb'
         if M._file_exists(ipynb_file) then
           M.sync(ipynb_file, true) -- asynchronous
         end
@@ -198,13 +217,16 @@ M.setup = function(opts)
       callback = function(args)
         local bufnr = args.buf
         local url = args.file
+        local basename = url:match('([^/]+)%.%w+$')
+        if not basename then
+          return
+        end
         local json_lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
         local metadata = M.get_metadata(json_lines)
         local tempdir = vim.fn.tempname()
         vim.fn.mkdir(tempdir)
-        local basename = url:match('([^/]+)%.%w+$')
         local temp_ipynb_file = tempdir .. '/' .. basename .. '.ipynb'
-        local format = M.get_option('format')
+        local format = M.get_option('format', bufnr)
         if type(format) == 'function' then
           format = format(url, metadata)
         end
@@ -212,7 +234,7 @@ M.setup = function(opts)
 
         if (format ~= 'ipynb') and M.write_buffer(temp_ipynb_file, bufnr) then
           local modified = vim.api.nvim_get_option_value('modified', { buf = bufnr })
-          local jupytext = M.get_option('jupytext')
+          local jupytext = M.get_option('jupytext', bufnr)
           local cmd =
             { jupytext, '--from', 'ipynb', '--to', format, '--output', '-', temp_ipynb_file }
           local proc = vim.system(cmd, { text = true }):wait()
@@ -222,7 +244,7 @@ M.setup = function(opts)
           else
             vim.notify(proc.stderr, vim.log.levels.ERROR)
           end
-          local filetype = M.get_option('filetype')
+          local filetype = M.get_option('filetype', bufnr)
           if type(filetype) == 'function' then
             filetype = filetype(url, format, metadata)
           end
@@ -230,15 +252,24 @@ M.setup = function(opts)
           vim.api.nvim_set_option_value('modified', modified, { buf = bufnr })
           print('"' .. url .. '" via jupytext with format: ' .. format)
         end
-        vim.b.jupytext_autosync = false
-        vim.b.jupytext_async_write = false
+        vim.b[bufnr].jupytext_autosync = false
+        vim.b[bufnr].jupytext_async_write = false
         M.set_iron_keymap(bufnr, metadata)
-        if M.get_option('images') then
+        if M.get_option('images', bufnr) then
           require('jupytext.image').attach(bufnr, url, json_lines, metadata)
         end
 
         local buf_augroup = 'JupytextPlugin' .. bufnr
         vim.api.nvim_create_augroup(buf_augroup, { clear = true })
+
+        -- clean up tempdir when buffer is unloaded or wiped
+        vim.api.nvim_create_autocmd({ 'BufWipeout', 'BufUnload' }, {
+          group = buf_augroup,
+          buffer = bufnr,
+          callback = function()
+            vim.fn.delete(tempdir, 'rf')
+          end,
+        })
 
         -- convert the buffer back to json before writing
         vim.api.nvim_create_autocmd('BufWritePre', {
@@ -247,23 +278,30 @@ M.setup = function(opts)
           callback = function()
             local modified = vim.api.nvim_get_option_value('modified', { buf = bufnr })
             local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-            local yaml_lines = M.get_yaml_lines(lines)
-            local yaml_data = M.parse_yaml(yaml_lines)
-            local extension = yaml_data.jupyter.jupytext.text_representation.extension
+            local extension = M.get_yaml_extension(lines)
+            if not extension then
+              vim.notify(
+                'Could not determine file extension from YAML header',
+                vim.log.levels.ERROR
+              )
+              return
+            end
             local tempfile = tempdir .. '/' .. basename .. '.buffer'
             M.write_buffer(tempfile, lines) -- to recover buffer in BufWritePost
             local temp_plain_file = tempdir .. '/' .. basename .. extension
             M.write_buffer(temp_plain_file, lines)
-            local jupytext = M.get_option('jupytext')
+            local jupytext = M.get_option('jupytext', bufnr)
             local cmd = {
               jupytext,
               '--to',
               'ipynb',
               '--output',
               temp_ipynb_file,
-              '--update',
-              temp_plain_file,
             }
+            if M.get_option('update', bufnr) then
+              table.insert(cmd, '--update')
+            end
+            table.insert(cmd, temp_plain_file)
             local proc = vim.system(cmd):wait()
             if proc.code == 0 then
               M.sync(temp_ipynb_file, false, paired_formats)
@@ -284,8 +322,11 @@ M.setup = function(opts)
           group = buf_augroup,
           buffer = bufnr,
           callback = function()
-            local modified = vim.api.nvim_get_option_value('modified', { buf = bufnr })
             local tempfile = tempdir .. '/' .. basename .. '.buffer'
+            if not M._file_exists(tempfile) then
+              return
+            end
+            local modified = vim.api.nvim_get_option_value('modified', { buf = bufnr })
             local lines = M.read_file(tempfile, true)
             vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
             vim.api.nvim_set_option_value('modified', modified, { buf = bufnr })
@@ -296,10 +337,11 @@ M.setup = function(opts)
   end
 end
 
-function M.get_option(name)
+function M.get_option(name, bufnr)
   local var_name = 'jupytext_' .. name
-  if vim.b[var_name] ~= nil then
-    return vim.b[var_name]
+  local buf_val = vim.b[bufnr or 0][var_name]
+  if buf_val ~= nil then
+    return buf_val
   elseif vim.g[var_name] ~= nil then
     return vim.g[var_name]
   else
@@ -325,13 +367,16 @@ function M.open_notebook(ipynb_file, bufnr)
   local source_file = vim.uv.fs_realpath(ipynb_file) -- absolute path if exists, or `nil`
   bufnr = bufnr or 0 -- current buffer, by default
   print('Loading via jupytext…')
-  local autosync = M.get_option('autosync')
+  local autosync = M.get_option('autosync', bufnr)
   if source_file and autosync then
     M.sync(source_file)
   end
   local json_lines = {}
   if source_file == nil then
-    json_lines = M.read_file(M.get_option('new_template'), true)
+    local template = M.get_option('new_template', bufnr)
+    if template and template ~= '' then
+      json_lines = M.read_file(template, true)
+    end
   else
     local success, _json_lines = pcall(function()
       return M.read_file(ipynb_file, true)
@@ -341,8 +386,8 @@ function M.open_notebook(ipynb_file, bufnr)
     end
   end
   local metadata = M.get_metadata(json_lines)
-  local format = M.get_option('format')
-  local jupytext = M.get_option('jupytext')
+  local format = M.get_option('format', bufnr)
+  local jupytext = M.get_option('jupytext', bufnr)
   if type(format) == 'function' then
     format = format(source_file, metadata)
   end
@@ -358,7 +403,7 @@ function M.open_notebook(ipynb_file, bufnr)
       vim.notify(proc.stderr, vim.log.levels.ERROR)
     end
   end
-  local filetype = M.get_option('filetype')
+  local filetype = M.get_option('filetype', bufnr)
   if type(filetype) == 'function' then
     filetype = filetype(source_file, format, metadata)
   end
@@ -394,11 +439,11 @@ function M.sync(ipynb_file, asynchronous, formats)
 end
 
 -- Write buffer to .ipynb file via jupytext conversion
-function M.write_notebook(ipynb_file, metadata, bufnr)
+function M.write_notebook(ipynb_file, metadata, bufnr, on_done)
   bufnr = bufnr or 0 -- current buffer, by default
   local buf_file = vim.uv.fs_realpath(vim.api.nvim_buf_get_name(bufnr))
   local write_in_place = (vim.uv.fs_realpath(ipynb_file) == buf_file)
-  local buf_mtime = vim.b.mtime
+  local buf_mtime = vim.b[bufnr].mtime
   local stat = vim.uv.fs_stat(ipynb_file)
   if write_in_place then
     if stat and buf_mtime and (stat.mtime.sec ~= buf_mtime.sec) then
@@ -415,10 +460,10 @@ function M.write_notebook(ipynb_file, metadata, bufnr)
   local target_is_new = not (stat and stat.type == 'file')
   local has_cpo_plus = vim.o.cpoptions:find('%+') ~= nil
   metadata = metadata or {}
-  local update = M.get_option('update')
+  local update = M.get_option('update', bufnr)
   local via_tempfile = update
-  local autosync = M.get_option('autosync')
-  local jupytext = M.get_option('jupytext')
+  local autosync = M.get_option('autosync', bufnr)
+  local jupytext = M.get_option('jupytext', bufnr)
   local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
   local cmd = { jupytext, '--to', 'ipynb', '--output', ipynb_file }
   if update then
@@ -428,19 +473,25 @@ function M.write_notebook(ipynb_file, metadata, bufnr)
   local cmd_opts = {}
   local tempdir = nil
   if via_tempfile then
+    local extension = M.get_yaml_extension(lines)
+    if not extension then
+      vim.notify('Could not determine file extension from YAML header', vim.log.levels.ERROR)
+      return
+    end
+    local basename = ipynb_file:match('([^/]+)%.%w+$')
+    if not basename then
+      vim.notify('Could not determine notebook basename for: ' .. ipynb_file, vim.log.levels.ERROR)
+      return
+    end
     tempdir = vim.fn.tempname()
     vim.fn.mkdir(tempdir)
-    local yaml_lines = M.get_yaml_lines(lines)
-    local yaml_data = M.parse_yaml(yaml_lines)
-    local extension = yaml_data.jupyter.jupytext.text_representation.extension
-    local basename = ipynb_file:match('([^/]+)%.%w+$')
     local tempfile = tempdir .. '/' .. basename .. extension
     M.write_buffer(tempfile, bufnr)
     table.insert(cmd, tempfile)
   else
     cmd_opts.stdin = lines
   end
-  local async_write = M.get_option('async_write')
+  local async_write = M.get_option('async_write', bufnr)
   local on_convert = function(proc)
     if proc.code == 0 then
       local msg = '"' .. ipynb_file .. '"'
@@ -451,9 +502,14 @@ function M.write_notebook(ipynb_file, metadata, bufnr)
       print(msg)
       if write_in_place or has_cpo_plus then
         M.schedule(async_write, function()
-          vim.api.nvim_set_option_value('modified', false, { buf = bufnr })
-          if write_in_place then
-            vim.b.mtime = vim.uv.fs_stat(ipynb_file).mtime
+          if vim.api.nvim_buf_is_valid(bufnr) then
+            vim.api.nvim_set_option_value('modified', false, { buf = bufnr })
+            if write_in_place then
+              local new_stat = vim.uv.fs_stat(ipynb_file)
+              if new_stat then
+                vim.b[bufnr].mtime = new_stat.mtime
+              end
+            end
           end
         end)
       end
@@ -470,6 +526,9 @@ function M.write_notebook(ipynb_file, metadata, bufnr)
       M.schedule(async_write, function()
         vim.fn.delete(tempdir, 'rf')
       end)
+    end
+    if on_done then
+      M.schedule(async_write, on_done)
     end
   end
   if async_write then
@@ -561,6 +620,9 @@ function M.get_yaml_lines(lines)
   local yaml_lines = {}
   local line_nr = 1
   local first_line = lines[line_nr]
+  if type(first_line) ~= 'string' then
+    error('Invalid YAML block')
+  end
   local delimiters = {
     ['# ---'] = { '# ', '' },
     ['---'] = { '', '' },
@@ -583,13 +645,12 @@ function M.get_yaml_lines(lines)
   end
   if prefix == nil or suffix == nil then
     error('Invalid YAML block')
-    return {}
   end
   while line_nr < #lines do
     line_nr = line_nr + 1
     local line = lines[line_nr]:sub(#prefix + 1)
-    if suffix ~= '' then
-      line = line:sub(1, -#suffix)
+    if suffix ~= '' and line:sub(-#suffix) == suffix then
+      line = line:sub(1, -#suffix - 1)
     end
     if line == '---' then
       break
@@ -605,44 +666,56 @@ end
 function M.parse_yaml(lines)
   local result_table = {}
   local stack = {}
-  local indent_stack = {} -- Array of ints (spaces per indent level)
-  local current_indent = ''
 
   for _, line in ipairs(lines) do
     local leading_spaces = line:match('^(%s*)')
     local trimmed_line = line:match('^%s*(.-)%s*$')
 
-    if #leading_spaces < #current_indent then
-      local delta = #current_indent - #leading_spaces
-      while (delta > 0) and (#indent_stack > 0) do
-        delta = delta - indent_stack[#indent_stack]
-        table.remove(indent_stack)
+    if #trimmed_line > 0 and trimmed_line:sub(1, 1) ~= '#' then
+      local indent = #leading_spaces
+      while #stack > 0 and indent <= stack[#stack].indent do
         table.remove(stack)
       end
-    elseif #leading_spaces > #current_indent then
-      table.insert(indent_stack, #leading_spaces - #current_indent)
-    end
-    current_indent = leading_spaces
-    if #trimmed_line > 0 then
       if trimmed_line:sub(-1) == ':' then
         local sub_table_name = trimmed_line:sub(1, -2)
-        table.insert(stack, sub_table_name)
+        table.insert(stack, { name = sub_table_name, indent = indent })
       else
-        local key, value = trimmed_line:match('^(.+):%s*(.+)$')
-        if value:sub(1, 1) == "'" and value:sub(-1) == "'" then
-          value = value:sub(2, -2)
+        local key, value = trimmed_line:match('^([^:]+):%s*(.+)$')
+        if key and value then
+          if
+            #value >= 2
+            and (
+              (value:sub(1, 1) == "'" and value:sub(-1) == "'")
+              or (value:sub(1, 1) == '"' and value:sub(-1) == '"')
+            )
+          then
+            value = value:sub(2, -2)
+          end
+          local current_subtable = result_table
+          for _, entry in ipairs(stack) do
+            current_subtable[entry.name] = current_subtable[entry.name] or {}
+            current_subtable = current_subtable[entry.name]
+          end
+          current_subtable[vim.trim(key)] = value
         end
-        local current_subtable = result_table
-        for _, k in ipairs(stack) do
-          current_subtable[k] = current_subtable[k] or {}
-          current_subtable = current_subtable[k]
-        end
-        current_subtable[key] = value
       end
     end
   end
 
   return result_table
+end
+
+function M.get_yaml_extension(lines)
+  local ok, yaml_lines = pcall(M.get_yaml_lines, lines)
+  if not ok then
+    return nil
+  end
+  local yaml_data = M.parse_yaml(yaml_lines)
+  local jp = (yaml_data.jupyter and yaml_data.jupyter.jupytext) or yaml_data.jupytext
+  if jp and jp.text_representation then
+    return jp.text_representation.extension
+  end
+  return nil
 end
 
 function M.get_yamldata(bufnr)
