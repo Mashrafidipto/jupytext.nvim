@@ -107,6 +107,7 @@ opts = {
   autosync = true,
   handle_url_schemes = true,
   iron_send_block = '<leader>rb',
+  iron_auto_close = true,
   images = true,
   image_max_height = 20,
 }
@@ -168,6 +169,15 @@ If `true`, set up [`BufReadPost`](https://neovim.io/doc/user/autocmd.html#BufRea
 Normal-mode buffer-local keymap set on `.ipynb` buffers to send the code block under the cursor to an [`iron.nvim`](https://github.com/Vigemus/iron.nvim) REPL (defaults to `'<leader>rb'`). Set to `false` (or `''`) to disable the mapping, or to another key string to remap it. Can also be overridden per buffer with `b:jupytext_iron_send_block` before loading the file.
 
 `iron.nvim` is an optional dependency: if it is not installed, `jupytext.nvim` continues to work normally and pressing the keymap displays an error notification.
+
+#### `iron_auto_close`
+
+If `true` (default), automatically stop and close an [`iron.nvim`](https://github.com/Vigemus/iron.nvim) REPL opened via `iron_send_block` when:
+
+- The notebook buffer is deleted/wiped (`:bd` / `:bw`) and no other tracked notebook or loaded buffer of that language is using the REPL.
+- You run `:q` / `:wq` in the notebook window and only tracked `iron.nvim` REPL windows remain on the current tabpage.
+
+Set to `false` to leave `iron.nvim` REPLs running, or override per buffer with `b:jupytext_iron_auto_close`.
 
 #### `images`
 

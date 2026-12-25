@@ -295,4 +295,160 @@ describe('iron.nvim code block extraction and sending', function()
     assert.are.same(sent.data, queue_lines)
     vim.api.nvim_buf_delete(bufnr, { force = true })
   end)
+
+  it('auto-closes tracked REPL on buffer delete when no other buffer uses it', function()
+    local stopped_jobs = {}
+    local orig_jobstop = vim.fn.jobstop
+    vim.fn.jobstop = function(job)
+      table.insert(stopped_jobs, job)
+      return 1
+    end
+
+    local repl_buf = vim.api.nvim_create_buf(false, true)
+    local nb_buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_option_value('filetype', 'markdown', { buf = nb_buf })
+    vim.api.nvim_buf_set_lines(nb_buf, 0, -1, false, { '```python', 'x = 1', '```' })
+    vim.api.nvim_set_current_buf(nb_buf)
+    vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+    local orig_state = package.loaded['iron.state']
+    package.loaded['iron.core'] = { send = function() end }
+    package.loaded['iron.state'] = {
+      get_repl = function(lang)
+        if lang == 'python' then
+          return { ft = 'python', bufnr = repl_buf, job = 4242 }
+        end
+        return nil
+      end,
+    }
+    require('jupytext').setup({ iron_auto_close = true })
+    assert.is_true(iron_mod.send_block(nb_buf, nil))
+
+    -- Deleting the notebook buffer stops the REPL job and deletes the REPL buffer
+    vim.api.nvim_buf_delete(nb_buf, { force = true })
+    assert.are.same(stopped_jobs, { 4242 })
+    assert.is_false(vim.api.nvim_buf_is_valid(repl_buf))
+
+    package.loaded['iron.state'] = orig_state
+    vim.fn.jobstop = orig_jobstop
+  end)
+
+  it('keeps shared REPL open when another buffer of the same language exists', function()
+    local stopped_jobs = {}
+    local orig_jobstop = vim.fn.jobstop
+    vim.fn.jobstop = function(job)
+      table.insert(stopped_jobs, job)
+      return 1
+    end
+
+    local repl_buf = vim.api.nvim_create_buf(false, true)
+    local py_buf = vim.api.nvim_create_buf(true, true)
+    vim.api.nvim_set_option_value('filetype', 'python', { buf = py_buf })
+    local nb_buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_option_value('filetype', 'markdown', { buf = nb_buf })
+    vim.api.nvim_buf_set_lines(nb_buf, 0, -1, false, { '```python', 'x = 1', '```' })
+    vim.api.nvim_set_current_buf(nb_buf)
+    vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+    local orig_state = package.loaded['iron.state']
+    package.loaded['iron.core'] = { send = function() end }
+    package.loaded['iron.state'] = {
+      get_repl = function(lang)
+        if lang == 'python' then
+          return { ft = 'python', bufnr = repl_buf, job = 5151 }
+        end
+        return nil
+      end,
+    }
+    require('jupytext').setup({ iron_auto_close = true })
+    assert.is_true(iron_mod.send_block(nb_buf, nil))
+
+    vim.api.nvim_buf_delete(nb_buf, { force = true })
+    assert.are.same(stopped_jobs, {})
+    assert.is_true(vim.api.nvim_buf_is_valid(repl_buf))
+
+    vim.api.nvim_buf_delete(py_buf, { force = true })
+    vim.api.nvim_buf_delete(repl_buf, { force = true })
+    package.loaded['iron.state'] = orig_state
+    vim.fn.jobstop = orig_jobstop
+  end)
+
+  it('closes REPL split on QuitPre when only notebook and REPL windows remain', function()
+    local stopped_jobs = {}
+    local orig_jobstop = vim.fn.jobstop
+    vim.fn.jobstop = function(job)
+      table.insert(stopped_jobs, job)
+      return 1
+    end
+
+    local repl_buf = vim.api.nvim_create_buf(false, true)
+    local nb_buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_option_value('filetype', 'markdown', { buf = nb_buf })
+    vim.api.nvim_buf_set_lines(nb_buf, 0, -1, false, { '```python', 'x = 1', '```' })
+    vim.api.nvim_set_current_buf(nb_buf)
+    local nb_win = vim.api.nvim_get_current_win()
+    vim.cmd('vsplit')
+    vim.api.nvim_win_set_buf(0, repl_buf)
+    vim.api.nvim_set_current_win(nb_win)
+    vim.api.nvim_win_set_cursor(nb_win, { 2, 0 })
+
+    local orig_state = package.loaded['iron.state']
+    package.loaded['iron.core'] = { send = function() end }
+    package.loaded['iron.state'] = {
+      get_repl = function(lang)
+        if lang == 'python' then
+          return { ft = 'python', bufnr = repl_buf, job = 6262 }
+        end
+        return nil
+      end,
+    }
+    require('jupytext').setup({ iron_auto_close = true })
+    assert.is_true(iron_mod.send_block(nb_buf, nil))
+
+    vim.cmd.doautocmd({ args = { 'QuitPre' }, mods = { emsg_silent = true } })
+    assert.are.same(stopped_jobs, { 6262 })
+    assert.is_false(vim.api.nvim_buf_is_valid(repl_buf))
+    assert.are.same(#vim.api.nvim_tabpage_list_wins(0), 1)
+
+    vim.api.nvim_buf_delete(nb_buf, { force = true })
+    package.loaded['iron.state'] = orig_state
+    vim.fn.jobstop = orig_jobstop
+  end)
+
+  it('does not auto-close REPL when iron_auto_close = false', function()
+    local stopped_jobs = {}
+    local orig_jobstop = vim.fn.jobstop
+    vim.fn.jobstop = function(job)
+      table.insert(stopped_jobs, job)
+      return 1
+    end
+
+    local repl_buf = vim.api.nvim_create_buf(false, true)
+    local nb_buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_option_value('filetype', 'markdown', { buf = nb_buf })
+    vim.api.nvim_buf_set_lines(nb_buf, 0, -1, false, { '```python', 'x = 1', '```' })
+    vim.api.nvim_set_current_buf(nb_buf)
+    vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+    local orig_state = package.loaded['iron.state']
+    package.loaded['iron.core'] = { send = function() end }
+    package.loaded['iron.state'] = {
+      get_repl = function(lang)
+        if lang == 'python' then
+          return { ft = 'python', bufnr = repl_buf, job = 7373 }
+        end
+        return nil
+      end,
+    }
+    require('jupytext').setup({ iron_auto_close = false })
+    assert.is_true(iron_mod.send_block(nb_buf, nil))
+
+    vim.api.nvim_buf_delete(nb_buf, { force = true })
+    assert.are.same(stopped_jobs, {})
+    assert.is_true(vim.api.nvim_buf_is_valid(repl_buf))
+
+    vim.api.nvim_buf_delete(repl_buf, { force = true })
+    package.loaded['iron.state'] = orig_state
+    vim.fn.jobstop = orig_jobstop
+  end)
 end)

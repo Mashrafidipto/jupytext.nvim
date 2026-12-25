@@ -45,6 +45,7 @@ local default_opts = {
   autosync = true,
   handle_url_schemes = true,
   iron_send_block = '<leader>rb',
+  iron_auto_close = true,
   images = true,
   image_max_height = 20,
   async_write = true, -- undocumented (for testing)

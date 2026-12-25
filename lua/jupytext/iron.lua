@@ -6,6 +6,9 @@ local MARKDOWN_FILETYPES = {
   rmd = true,
 }
 
+local tracked_buffers = {}
+local registered_bufs = {}
+
 local function normalize_language(lang)
   if not lang or lang == '' then
     return nil
@@ -292,6 +295,151 @@ local function has_iron_formatter(lang, bufnr)
   return ok_def and type(repldef) == 'table' and repldef.format ~= nil
 end
 
+local function get_repl_meta(lang, bufnr)
+  if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
+    local attached = vim.b[bufnr].repl
+    if type(attached) == 'table' then
+      return attached
+    end
+  end
+  local ok_state, iron_state = pcall(require, 'iron.state')
+  if ok_state and type(iron_state) == 'table' and type(iron_state.get_repl) == 'function' then
+    local ok_meta, meta = pcall(iron_state.get_repl, lang)
+    if ok_meta and type(meta) == 'table' then
+      return meta
+    end
+  end
+  return nil
+end
+
+local function close_repl_meta(meta)
+  if type(meta) ~= 'table' then
+    return
+  end
+  if type(meta.job) == 'number' and meta.job > 0 then
+    pcall(vim.fn.jobstop, meta.job)
+  end
+  local repl_buf = meta.bufnr
+  if type(repl_buf) == 'number' and vim.api.nvim_buf_is_valid(repl_buf) then
+    for _, win in ipairs(vim.fn.win_findbuf(repl_buf)) do
+      if vim.api.nvim_win_is_valid(win) and #vim.api.nvim_tabpage_list_wins(0) > 1 then
+        pcall(vim.api.nvim_win_close, win, true)
+      end
+    end
+    if vim.api.nvim_buf_is_valid(repl_buf) then
+      pcall(vim.api.nvim_buf_delete, repl_buf, { force = true })
+    end
+  end
+end
+
+local function is_lang_still_in_use(lang, closing_bufnr)
+  for other_buf, langs in pairs(tracked_buffers) do
+    if other_buf ~= closing_bufnr and vim.api.nvim_buf_is_valid(other_buf) and langs[lang] then
+      return true
+    end
+  end
+  for _, other_buf in ipairs(vim.api.nvim_list_bufs()) do
+    if
+      other_buf ~= closing_bufnr
+      and vim.api.nvim_buf_is_loaded(other_buf)
+      and vim.bo[other_buf].buflisted
+      and vim.bo[other_buf].filetype == lang
+    then
+      return true
+    end
+  end
+  return false
+end
+
+local function get_tracked_repl_bufs(bufnr)
+  local repl_bufs = {}
+  local langs = tracked_buffers[bufnr]
+  if not langs then
+    return repl_bufs
+  end
+  for lang, entry in pairs(langs) do
+    local meta = type(entry) == 'table' and entry or get_repl_meta(lang, bufnr)
+    if type(meta) == 'table' and type(meta.bufnr) == 'number' then
+      repl_bufs[meta.bufnr] = meta
+    end
+  end
+  return repl_bufs
+end
+
+function M.cleanup_buffer(bufnr)
+  local langs = tracked_buffers[bufnr]
+  tracked_buffers[bufnr] = nil
+  registered_bufs[bufnr] = nil
+  pcall(vim.api.nvim_del_augroup_by_name, 'JupytextIronClose' .. bufnr)
+  if not langs then
+    return
+  end
+  for lang, entry in pairs(langs) do
+    if not is_lang_still_in_use(lang, bufnr) then
+      local meta = type(entry) == 'table' and entry or get_repl_meta(lang, bufnr)
+      close_repl_meta(meta)
+    end
+  end
+end
+
+local function on_quit_pre(bufnr)
+  local repl_bufs = get_tracked_repl_bufs(bufnr)
+  if next(repl_bufs) == nil then
+    return
+  end
+  local cur_win = vim.api.nvim_get_current_win()
+  local other_wins = {}
+  local has_tracked_repl_win = false
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local cfg = vim.api.nvim_win_get_config(win)
+    if win ~= cur_win and (cfg.relative == nil or cfg.relative == '') then
+      local win_buf = vim.api.nvim_win_get_buf(win)
+      if repl_bufs[win_buf] then
+        has_tracked_repl_win = true
+        table.insert(other_wins, repl_bufs[win_buf])
+      else
+        return
+      end
+    end
+  end
+  if has_tracked_repl_win then
+    for _, meta in ipairs(other_wins) do
+      close_repl_meta(meta)
+    end
+  end
+end
+
+local function track_buffer(bufnr, lang)
+  local ok_jp, jp = pcall(require, 'jupytext')
+  if ok_jp and not jp.get_option('iron_auto_close', bufnr) then
+    return
+  end
+  local meta = get_repl_meta(lang, bufnr)
+  tracked_buffers[bufnr] = tracked_buffers[bufnr] or {}
+  tracked_buffers[bufnr][lang] = meta or true
+  if registered_bufs[bufnr] then
+    return
+  end
+  registered_bufs[bufnr] = true
+  local augroup = vim.api.nvim_create_augroup('JupytextIronClose' .. bufnr, { clear = true })
+  vim.api.nvim_create_autocmd('QuitPre', {
+    group = augroup,
+    buffer = bufnr,
+    desc = 'Close tracked iron.nvim REPL when quitting the last notebook window',
+    callback = function()
+      on_quit_pre(bufnr)
+    end,
+  })
+  vim.api.nvim_create_autocmd({ 'BufDelete', 'BufWipeout' }, {
+    group = augroup,
+    buffer = bufnr,
+    desc = 'Close tracked iron.nvim REPL when closing the notebook buffer',
+    callback = function()
+      M.cleanup_buffer(bufnr)
+    end,
+  })
+end
+
 function M.send_block(bufnr, metadata)
   local ok, iron = pcall(require, 'iron.core')
   if not ok then
@@ -331,6 +479,7 @@ function M.send_block(bufnr, metadata)
     return false
   end
 
+  track_buffer(bufnr, block.lang)
   return true
 end
 
