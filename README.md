@@ -194,6 +194,7 @@ If the optional [`iron.nvim`](https://github.com/Vigemus/iron.nvim) plugin is in
 - **Markdown formats (`format = 'markdown'`, `md:myst`, `qmd`):** sends only the lines strictly between the surrounding ```` ``` ```` or `~~~` fences (never the fence lines themselves) and routes the block using the fence's language tag (falling back to `metadata.kernelspec.language` when omitted or for MyST `{code-cell}` blocks). `ipython*` and `python*` tags normalize to `python`, and Quarto/RMarkdown chunk headers such as `{python, echo=FALSE}` are supported.
 - **Script percent format (`# %%`):** sends the lines in the current code cell and skips `# %% [markdown]` / `# %% [raw]` cells.
 - **No `iron.nvim` installed:** opening, editing, and saving `.ipynb` files works normally; pressing `<leader>rb` notifies you that `iron.nvim` is an optional dependency.
+- **Python block normalization:** if `iron.nvim` does not have a `format` function configured for `python`, `jupytext.nvim` automatically strips blank lines inside blocks (while preserving blank lines inside triple-quoted strings), closes indented blocks before unindented statements, and appends a blank line when the last line is indented so multi-line classes and functions run cleanly in both `ipython` and `python3`. If you already configure `format` (e.g., `bracketed_paste_python`), your lines are passed through untouched.
 
 You can also invoke the helper directly from Lua via `require('jupytext.iron').send_block()`.
 

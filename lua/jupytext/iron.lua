@@ -193,6 +193,105 @@ local function is_blank_block(lines)
   return true
 end
 
+local function is_python_block_continuation(line)
+  local keywords = { 'elif', 'else', 'except', 'finally' }
+  for _, kw in ipairs(keywords) do
+    if line:match('^' .. kw .. '[%s:]') or line:match('^' .. kw .. '$') then
+      return true
+    end
+  end
+  return line:sub(1, 1) == '#' or line:match('^[%)%]%}]') ~= nil
+end
+
+local function update_triple_quote_state(line, quote)
+  local i = 1
+  local len = #line
+  local single_quote = nil
+
+  while i <= len do
+    local ch = line:sub(i, i)
+    if quote then
+      if ch == '\\' then
+        i = i + 2
+      elseif line:sub(i, i + 2) == quote then
+        quote = nil
+        i = i + 3
+      else
+        i = i + 1
+      end
+    elseif single_quote then
+      if ch == '\\' then
+        i = i + 2
+      elseif ch == single_quote then
+        single_quote = nil
+        i = i + 1
+      else
+        i = i + 1
+      end
+    elseif ch == '#' then
+      break
+    else
+      local triple = line:sub(i, i + 2)
+      if triple == '"""' or triple == "'''" then
+        quote = triple
+        i = i + 3
+      elseif ch == '"' or ch == "'" then
+        single_quote = ch
+        i = i + 1
+      else
+        i = i + 1
+      end
+    end
+  end
+
+  return quote
+end
+
+function M.normalize_python_lines(lines)
+  local result = {}
+  local triple_quote = nil
+  local indent_open = false
+
+  for _, line in ipairs(lines) do
+    if triple_quote then
+      table.insert(result, line)
+      triple_quote = update_triple_quote_state(line, triple_quote)
+    elseif line:match('%S') then
+      local is_indented = line:match('^%s') ~= nil
+      if indent_open and not is_indented and not is_python_block_continuation(line) then
+        table.insert(result, '')
+        indent_open = false
+      end
+      if is_indented then
+        indent_open = true
+      end
+      table.insert(result, line)
+      triple_quote = update_triple_quote_state(line, triple_quote)
+    end
+  end
+
+  if indent_open and #result > 0 then
+    table.insert(result, '')
+  end
+
+  return result
+end
+
+local function has_iron_formatter(lang, bufnr)
+  local meta = bufnr and vim.api.nvim_buf_is_valid(bufnr) and vim.b[bufnr].repl or nil
+  if meta and type(meta) == 'table' and meta.repldef then
+    return meta.repldef.format ~= nil
+  end
+  local ok, cfg = pcall(require, 'iron.config')
+  if not ok or type(cfg) ~= 'table' or type(cfg.repl_definition) ~= 'table' then
+    return false
+  end
+  local ok_def, repldef = pcall(function()
+    return cfg.repl_definition[lang]
+  end)
+  return ok_def and type(repldef) == 'table' and repldef.format ~= nil
+end
+
 function M.send_block(bufnr, metadata)
   local ok, iron = pcall(require, 'iron.core')
   if not ok then
@@ -221,7 +320,12 @@ function M.send_block(bufnr, metadata)
     return false
   end
 
-  local send_ok, send_err = pcall(iron.send, block.lang, block.lines)
+  local lines = block.lines
+  if block.lang == 'python' and not has_iron_formatter(block.lang, bufnr) then
+    lines = M.normalize_python_lines(lines)
+  end
+
+  local send_ok, send_err = pcall(iron.send, block.lang, lines)
   if not send_ok then
     vim.notify(tostring(send_err), vim.log.levels.ERROR)
     return false

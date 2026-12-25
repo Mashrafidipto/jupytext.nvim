@@ -3,7 +3,9 @@ local iron_mod = require('jupytext.iron')
 
 describe('iron.nvim code block extraction and sending', function()
   local orig_iron = package.loaded['iron.core']
+  local orig_iron_cfg = package.loaded['iron.config']
   local orig_preload = package.preload['iron.core']
+  local orig_cfg_preload = package.preload['iron.config']
   local orig_notify = vim.notify
   local notifications = {}
 
@@ -16,7 +18,9 @@ describe('iron.nvim code block extraction and sending', function()
 
   after_each(function()
     package.loaded['iron.core'] = orig_iron
+    package.loaded['iron.config'] = orig_iron_cfg
     package.preload['iron.core'] = orig_preload
+    package.preload['iron.config'] = orig_cfg_preload
     vim.notify = orig_notify
   end)
 
@@ -217,5 +221,78 @@ describe('iron.nvim code block extraction and sending', function()
     j.setup()
     assert.are.same(#notifications, 0)
     vim.fn.delete(notebooks, 'rf')
+  end)
+
+  it('normalizes Python multi-line blocks for REPLs without a formatter', function()
+    local queue_lines = {
+      'class Queue(object):',
+      '    ',
+      '    def __init__(self):',
+      '        self.data = []',
+      '    ',
+      '    def enqueue(self, item):',
+      '        self.data.insert(0, item)',
+    }
+    assert.are.same(iron_mod.normalize_python_lines(queue_lines), {
+      'class Queue(object):',
+      '    def __init__(self):',
+      '        self.data = []',
+      '    def enqueue(self, item):',
+      '        self.data.insert(0, item)',
+      '',
+    })
+
+    local mixed_lines = {
+      'if True:',
+      '    s = """a',
+      '',
+      'b"""',
+      'else:',
+      '    x = [',
+      '        1,',
+      '    ]',
+      'print(x)',
+    }
+    assert.are.same(iron_mod.normalize_python_lines(mixed_lines), {
+      'if True:',
+      '    s = """a',
+      '',
+      'b"""',
+      'else:',
+      '    x = [',
+      '        1,',
+      '    ]',
+      '',
+      'print(x)',
+    })
+
+    local sent = nil
+    package.loaded['iron.core'] = {
+      send = function(ft, data)
+        sent = { ft = ft, data = data }
+      end,
+    }
+    local bufnr = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_option_value('filetype', 'markdown', { buf = bufnr })
+    local buf_lines = { '```python' }
+    vim.list_extend(buf_lines, queue_lines)
+    table.insert(buf_lines, '```')
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, buf_lines)
+    vim.api.nvim_set_current_buf(bufnr)
+    vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+    -- Without format in iron.config, lines are normalized
+    package.loaded['iron.config'] = { repl_definition = { python = { command = { 'ipython' } } } }
+    assert.is_true(iron_mod.send_block(bufnr, nil))
+    assert.are.same(sent.data[#sent.data], '')
+    assert.are.same(#sent.data, 6)
+
+    -- With format already configured in iron.config, lines are left untouched
+    package.loaded['iron.config'] = {
+      repl_definition = { python = { command = { 'ipython' }, format = function(l) return l end } },
+    }
+    assert.is_true(iron_mod.send_block(bufnr, nil))
+    assert.are.same(sent.data, queue_lines)
+    vim.api.nvim_buf_delete(bufnr, { force = true })
   end)
 end)
