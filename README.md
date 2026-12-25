@@ -5,7 +5,9 @@ Edit [Jupyter notebook `.ipynb` files](https://jupyter.org) as plain text in Neo
 
 <!-- panvimdoc-ignore-start -->
 
-[Watch the demo video](docs/demo.mp4)
+![jupytext.nvim demo](docs/demo.gif)
+
+[Download full HD demo (MP4)](docs/demo.mp4)
 
 <!-- panvimdoc-ignore-end -->
 
