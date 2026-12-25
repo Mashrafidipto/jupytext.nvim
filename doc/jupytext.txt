@@ -84,7 +84,8 @@ runtime directory preserving the layout, then call
   when `repl_auto_close = true`.
 - **Inline PNG images (Neovim 0.13+):** displays saved `image/png` cell
   outputs, `attachment:` images, and local `.png` links automatically when
-  `images = true`.
+  `images = true`. Images refresh on save (`:w`), or run `:JupytextRefresh`
+  (`:JupytextRefresh!` to reload the notebook from disk).
 
 
   [!WARNING] **Known image scrolling issue:** inline PNG rendering uses Neovim

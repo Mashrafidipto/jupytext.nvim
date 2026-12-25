@@ -135,6 +135,14 @@ M.setup = function(opts)
             mods = { emsg_silent = true },
           })
           local function fire_write_post()
+            if
+              M.get_option('images', bufnr)
+              and vim.api.nvim_buf_is_valid(bufnr)
+              and vim.uv.fs_realpath(bufargs.file)
+                == vim.uv.fs_realpath(vim.api.nvim_buf_get_name(bufnr))
+            then
+              require('jupytext.image').refresh(bufnr, { reload_file = true })
+            end
             vim.cmd.doautocmd({
               args = { 'BufWritePost', bufargs.file },
               mods = { emsg_silent = true },
@@ -169,6 +177,17 @@ M.setup = function(opts)
       end
 
       M.set_repl_keymap(bufnr, metadata)
+      vim.api.nvim_buf_create_user_command(bufnr, 'JupytextRefresh', function(opts)
+        if opts.bang then
+          vim.cmd('edit!')
+        elseif M.get_option('images', bufnr) then
+          require('jupytext.image').refresh(bufnr, { reload_file = true })
+        end
+      end, {
+        bang = true,
+        force = true,
+        desc = 'Refresh notebook images (:JupytextRefresh! reloads buffer from disk)',
+      })
       if M.get_option('images', bufnr) then
         require('jupytext.image').attach(bufnr, ipynb_file, json_lines, metadata)
       end
@@ -262,7 +281,10 @@ M.setup = function(opts)
           local proc = vim.system(cmd, { text = true }):wait()
           if proc.code == 0 then
             local text = proc.stdout:gsub('\n$', '') -- strip trailing newline
+            local old_ul = vim.bo[bufnr].undolevels
+            vim.bo[bufnr].undolevels = -1
             vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, vim.split(text, '\n'))
+            vim.bo[bufnr].undolevels = old_ul
           else
             vim.notify(proc.stderr, vim.log.levels.ERROR)
           end
@@ -413,6 +435,8 @@ function M.open_notebook(ipynb_file, bufnr)
   if type(format) == 'function' then
     format = format(source_file, metadata)
   end
+  local old_ul = vim.bo[bufnr].undolevels
+  vim.bo[bufnr].undolevels = -1
   if format == 'ipynb' then
     vim.api.nvim_buf_set_lines(bufnr, -2, -1, false, json_lines)
   else
@@ -425,6 +449,7 @@ function M.open_notebook(ipynb_file, bufnr)
       vim.notify(proc.stderr, vim.log.levels.ERROR)
     end
   end
+  vim.bo[bufnr].undolevels = old_ul
   local filetype = M.get_option('filetype', bufnr)
   if type(filetype) == 'function' then
     filetype = filetype(source_file, format, metadata)

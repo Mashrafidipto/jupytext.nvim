@@ -220,7 +220,7 @@ describe('jupytext.image', function()
     require('jupytext').setup({ image_max_height = 20 })
   end)
 
-  it('hides images in insert mode and restores them on InsertLeave', function()
+  it('shows images only in normal mode and hides them in all other modes', function()
     local calls = { set = {}, del = {} }
     local next_id = 200
     rawset(vim.ui, 'img', {
@@ -286,23 +286,16 @@ describe('jupytext.image', function()
       return #calls.set >= 1
     end, 10)
     assert.is_true(#calls.set >= 1)
-    local initial_id = calls.set[1].data_or_id
-    assert.is_true(type(initial_id) == 'number' or type(initial_id) == 'string')
     calls.set = {}
     calls.del = {}
 
-    cur_mode = 'i'
+    -- InsertEnter hides immediately even before nvim_get_mode() flips from 'n'
     vim.cmd.doautocmd({ args = { 'InsertEnter' }, mods = { emsg_silent = true } })
     assert.are.same(calls.del, { 201 })
     image.render(bufnr)
     assert.are.same(#calls.set, 0)
 
-    -- Even if nvim_get_mode() still reports 'n' right after InsertEnter
-    -- (as Neovim does before ModeChanged n:i), render() must stay hidden
-    cur_mode = 'n'
-    image.render(bufnr)
-    assert.are.same(#calls.set, 0)
-
+    -- Returning to normal mode restores image
     vim.cmd.doautocmd({ args = { 'InsertLeave' }, mods = { emsg_silent = true } })
     vim.wait(200, function()
       return #calls.set >= 1
@@ -310,9 +303,104 @@ describe('jupytext.image', function()
     assert.are.same(#calls.set, 1)
     assert.is_true(type(calls.set[1].data_or_id) == 'string')
 
+    -- Non-normal modes (visual, visual-line, visual-block, replace, select, cmdline, operator-pending)
+    for _, mode in ipairs({ 'v', 'V', '\22', 'R', 's', 'c', 'no', 't' }) do
+      calls.set = {}
+      calls.del = {}
+      cur_mode = mode
+      image.render(bufnr)
+      assert.are.same(#calls.set, 0)
+      assert.are.same(#calls.del, 1)
+      cur_mode = 'n'
+      vim.cmd.doautocmd({
+        args = { 'ModeChanged', mode .. ':n' },
+        mods = { emsg_silent = true },
+      })
+      -- Render for next iteration via direct call after restoring mode
+      vim.wait(100, function()
+        return #calls.set >= 1
+      end, 10)
+      if #calls.set == 0 then
+        image.render(bufnr)
+      end
+      assert.are.same(#calls.set, 1)
+    end
+
     vim.api.nvim_get_mode = orig_get_mode
     vim.api.nvim_list_uis = orig_list_uis
     vim.api.nvim_buf_delete(bufnr, { force = true })
+    require('jupytext').setup({ image_max_height = 20 })
+  end)
+
+  it('refreshes images when a markdown image path changes without touching undo', function()
+    local calls = { set = {}, del = {} }
+    local next_id = 300
+    rawset(vim.ui, 'img', {
+      set = function(data_or_id, opts)
+        table.insert(calls.set, { data_or_id = data_or_id, opts = opts })
+        if type(data_or_id) == 'string' then
+          next_id = next_id + 1
+          return next_id
+        end
+        return data_or_id
+      end,
+      get = function()
+        return nil
+      end,
+      del = function(id)
+        table.insert(calls.del, id)
+        return true
+      end,
+      _supported = function()
+        return true
+      end,
+    })
+    image.reset_support_cache()
+
+    local orig_list_uis = vim.api.nvim_list_uis
+    vim.api.nvim_list_uis = function()
+      return { { stdout_tty = true } }
+    end
+
+    local tempdir = vim.fn.tempname()
+    vim.fn.mkdir(tempdir, 'p')
+    local png_a = tempdir .. '/a.png'
+    local png_b = tempdir .. '/b.png'
+    local bytes_a = image.decode_png_base64(PNG_4X2_B64)
+    vim.fn.writefile(bytes_a, png_a)
+    vim.fn.writefile(bytes_a, png_b)
+
+    local bufnr = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_option_value('filetype', 'markdown', { buf = bufnr })
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { '![a](a.png)' })
+    vim.api.nvim_set_current_buf(bufnr)
+
+    require('jupytext').setup({ image_max_height = 5 })
+    assert.is_true(image.attach(bufnr, tempdir .. '/nb.ipynb', {}, nil))
+    vim.wait(50, function()
+      return #calls.set >= 1
+    end, 10)
+    calls.set = {}
+    calls.del = {}
+
+    -- Change path and refresh; old placement is deleted and new image is sent
+    vim.api.nvim_buf_set_lines(bufnr, 0, 1, false, { '![b](b.png)' })
+    assert.is_true(image.refresh(bufnr))
+    assert.are.same(calls.del, { 301 })
+    assert.is_true(#calls.set >= 1)
+    assert.is_true(type(calls.set[1].data_or_id) == 'string')
+
+    -- Removing the image link clears placements on refresh
+    calls.set = {}
+    calls.del = {}
+    vim.api.nvim_buf_set_lines(bufnr, 0, 1, false, { 'plain text' })
+    assert.is_false(image.refresh(bufnr))
+    assert.are.same(calls.del, { 302 })
+    assert.are.same(#calls.set, 0)
+
+    vim.api.nvim_list_uis = orig_list_uis
+    vim.api.nvim_buf_delete(bufnr, { force = true })
+    vim.fn.delete(tempdir, 'rf')
     require('jupytext').setup({ image_max_height = 20 })
   end)
 

@@ -309,10 +309,8 @@ function M.clear(bufnr)
   buffers[bufnr] = nil
 end
 
-local function is_insert_mode()
-  local mode = vim.api.nvim_get_mode().mode
-  local first = mode:sub(1, 1)
-  return first == 'i' or first == 'R'
+local function is_normal_mode()
+  return vim.api.nvim_get_mode().mode == 'n'
 end
 
 function M.render(bufnr)
@@ -324,7 +322,7 @@ function M.render(bufnr)
   if not M.is_available() then
     return
   end
-  if state.in_insert or (vim.api.nvim_get_current_buf() == bufnr and is_insert_mode()) then
+  if not state.in_normal or (vim.api.nvim_get_current_buf() == bufnr and not is_normal_mode()) then
     M.hide(bufnr)
     return
   end
@@ -428,6 +426,89 @@ function M.render(bufnr)
   end
 end
 
+local function read_notebook_json_lines(ipynb_file)
+  if not ipynb_file or ipynb_file == '' or ipynb_file:find('^.+://') then
+    return {}
+  end
+  local ok, lines = pcall(require('jupytext').read_file, ipynb_file, true)
+  if ok and type(lines) == 'table' then
+    return lines
+  end
+  return {}
+end
+
+local function create_group_extmarks(bufnr, groups, max_width, max_height)
+  for _, group in ipairs(groups) do
+    local virt_lines = {}
+    for _, img in ipairs(group.images) do
+      local _, h = M.compute_cell_size(img.px_w, img.px_h, max_width, max_height)
+      for _ = 1, h do
+        table.insert(virt_lines, { { '', 'Normal' } })
+      end
+    end
+    group.virt_height = #virt_lines
+    group.extmark_id = vim.api.nvim_buf_set_extmark(bufnr, ns, group.anchor_row - 1, 0, {
+      virt_lines = virt_lines,
+      virt_lines_above = false,
+    })
+  end
+end
+
+function M.refresh(bufnr, opts)
+  bufnr = bufnr or vim.api.nvim_get_current_buf()
+  if not M.is_available() or not vim.api.nvim_buf_is_valid(bufnr) then
+    return false
+  end
+  local filetype = vim.bo[bufnr].filetype
+  if filetype == 'json' then
+    M.clear(bufnr)
+    return false
+  end
+
+  local state = buffers[bufnr]
+  if not state then
+    local buf_name = vim.api.nvim_buf_get_name(bufnr)
+    local json_lines = read_notebook_json_lines(buf_name)
+    return M.attach(bufnr, buf_name, json_lines, nil)
+  end
+
+  if opts and opts.reload_file and state.ipynb_file and not state.ipynb_file:find('^.+://') then
+    local json_lines = read_notebook_json_lines(state.ipynb_file)
+    if #json_lines > 0 then
+      state.code_outputs, state.attachments = M.extract_notebook_images(json_lines)
+    end
+  end
+
+  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  local groups =
+    M.find_image_groups(lines, filetype, state.code_outputs, state.attachments, state.base_dir)
+  M.hide(bufnr)
+  vim.api.nvim_buf_clear_namespace(bufnr, ns, 0, -1)
+  if #groups == 0 then
+    state.groups = {}
+    return false
+  end
+  if not M.is_supported() then
+    state.groups = {}
+    return false
+  end
+
+  local max_height = require('jupytext').get_option('image_max_height', bufnr) or 20
+  local max_width = 80
+  local wins = vim.fn.win_findbuf(bufnr)
+  if #wins > 0 then
+    local wininfo = vim.fn.getwininfo(wins[1])[1]
+    if wininfo then
+      max_width = math.max(1, wininfo.width - wininfo.textoff)
+    end
+  end
+  create_group_extmarks(bufnr, groups, max_width, max_height)
+  state.groups = groups
+  state.max_height = max_height
+  M.render(bufnr)
+  return true
+end
+
 function M.attach(bufnr, ipynb_file, json_lines, _)
   M.clear(bufnr)
   if not M.is_available() then
@@ -466,25 +547,16 @@ function M.attach(bufnr, ipynb_file, json_lines, _)
     end
   end
 
-  for _, group in ipairs(groups) do
-    local virt_lines = {}
-    for _, img in ipairs(group.images) do
-      local _, h = M.compute_cell_size(img.px_w, img.px_h, max_width, max_height)
-      for _ = 1, h do
-        table.insert(virt_lines, { { '', 'Normal' } })
-      end
-    end
-    group.virt_height = #virt_lines
-    group.extmark_id = vim.api.nvim_buf_set_extmark(bufnr, ns, group.anchor_row - 1, 0, {
-      virt_lines = virt_lines,
-      virt_lines_above = false,
-    })
-  end
+  create_group_extmarks(bufnr, groups, max_width, max_height)
 
   buffers[bufnr] = {
     groups = groups,
     max_height = max_height,
-    in_insert = false,
+    ipynb_file = ipynb_file,
+    code_outputs = code_outputs,
+    attachments = attachments,
+    base_dir = base_dir,
+    in_normal = vim.api.nvim_get_current_buf() ~= bufnr or is_normal_mode(),
     render_pending = false,
   }
 
@@ -522,25 +594,42 @@ function M.attach(bufnr, ipynb_file, json_lines, _)
       M.render(bufnr)
     end,
   })
-  vim.api.nvim_create_autocmd('InsertEnter', {
+  vim.api.nvim_create_autocmd('BufEnter', {
+    group = augroup,
+    buffer = bufnr,
+    callback = function()
+      local state = buffers[bufnr]
+      if not state then
+        return
+      end
+      state.in_normal = is_normal_mode()
+      if state.in_normal then
+        schedule_render()
+      else
+        M.hide(bufnr)
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd({ 'InsertEnter', 'CmdlineEnter' }, {
     group = augroup,
     buffer = bufnr,
     callback = function()
       local state = buffers[bufnr]
       if state then
-        state.in_insert = true
+        state.in_normal = false
       end
       M.hide(bufnr)
     end,
   })
-  vim.api.nvim_create_autocmd('InsertLeave', {
+  vim.api.nvim_create_autocmd({ 'InsertLeave', 'CmdlineLeave' }, {
     group = augroup,
     buffer = bufnr,
     callback = function()
       local state = buffers[bufnr]
-      if state then
-        state.in_insert = false
+      if not state or state.in_normal then
+        return
       end
+      state.in_normal = true
       schedule_render()
     end,
   })
@@ -553,13 +642,14 @@ function M.attach(bufnr, ipynb_file, json_lines, _)
         return
       end
       local new_mode = ev.match:match(':(.+)$') or ''
-      local first = new_mode:sub(1, 1)
-      if first == 'i' or first == 'R' then
-        state.in_insert = true
+      if new_mode == 'n' then
+        if not state.in_normal then
+          state.in_normal = true
+          schedule_render()
+        end
+      else
+        state.in_normal = false
         M.hide(bufnr)
-      elseif state.in_insert then
-        state.in_insert = false
-        schedule_render()
       end
     end,
   })
