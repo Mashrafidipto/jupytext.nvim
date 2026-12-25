@@ -35,6 +35,15 @@ M.check = function()
     vim.health.info('jupyter-console is not installed (optional fallback for extra Jupyter kernels)')
   end
 
+  local has_render_md = pcall(require, 'render-markdown')
+  if has_render_md then
+    vim.health.ok('render-markdown.nvim is available (optional, for rendered markdown cells)')
+  else
+    vim.health.info(
+      'render-markdown.nvim is not installed (optional; prettier markdown cell rendering)'
+    )
+  end
+
   local image = require('jupytext.image')
   if not image.is_available() then
     vim.health.info('vim.ui.img is not available (requires Neovim 0.13+; optional for images)')

@@ -28,6 +28,9 @@ Neovim 0.13+.
   (see `docs/repl.md` <docs/repl.md>).
 - Optional: Neovim 0.13+ in a Kitty-graphics-compatible terminal for inline
   PNG images via `vim.ui.img` (see `docs/images.md` <docs/images.md>).
+- Optional: `render-markdown.nvim`
+  <https://github.com/MeanderingProgrammer/render-markdown.nvim> for prettier
+  rendered markdown cells (when using `format = 'markdown'`).
 
 Run `:checkhealth jupytext` to verify your setup.
 
@@ -41,6 +44,9 @@ Lazy.nvim ~
 >lua
     {
       'Mashrafidipto/jupytext.nvim',
+      dependencies = {
+        { 'MeanderingProgrammer/render-markdown.nvim', optional = true },
+      },
       opts = {}, -- see docs/options.md
     }
 <
@@ -51,6 +57,7 @@ vim.pack (Neovim 0.12+) ~
 >lua
     vim.pack.add({
       'https://github.com/Mashrafidipto/jupytext.nvim',
+      'https://github.com/MeanderingProgrammer/render-markdown.nvim', -- optional
     })
     require('jupytext').setup({})
 <

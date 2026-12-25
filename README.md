@@ -15,6 +15,7 @@ Prerequisites
 - [`jupytext`](https://github.com/mwouts/jupytext) CLI (required).
 - Optional: language REPLs (`ipython`/`python3`, `julia`, `R`, `node`, `lua`, etc.) or `jupyter-console` for running code blocks in the built-in terminal (see [`docs/repl.md`](docs/repl.md)).
 - Optional: Neovim 0.13+ in a Kitty-graphics-compatible terminal for inline PNG images via `vim.ui.img` (see [`docs/images.md`](docs/images.md)).
+- Optional: [`render-markdown.nvim`](https://github.com/MeanderingProgrammer/render-markdown.nvim) for prettier rendered markdown cells (when using `format = 'markdown'`).
 
 Run `:checkhealth jupytext` to verify your setup.
 
@@ -26,6 +27,9 @@ Installation
 ```lua
 {
   'Mashrafidipto/jupytext.nvim',
+  dependencies = {
+    { 'MeanderingProgrammer/render-markdown.nvim', optional = true },
+  },
   opts = {}, -- see docs/options.md
 }
 ```
@@ -35,6 +39,7 @@ Installation
 ```lua
 vim.pack.add({
   'https://github.com/Mashrafidipto/jupytext.nvim',
+  'https://github.com/MeanderingProgrammer/render-markdown.nvim', -- optional
 })
 require('jupytext').setup({})
 ```
