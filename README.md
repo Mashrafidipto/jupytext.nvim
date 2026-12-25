@@ -52,8 +52,8 @@ Usage
 =====
 
 - **Open / save `.ipynb`:** opens as plain text (default `markdown`) and converts back on save while preserving outputs (`update = true`). New `.ipynb` files load from `new_template`.
-- **Run a code block:** press `<leader>rb` (`send_block`) inside a fenced markdown/MyST/Quarto block or `# %%` cell to run it in Neovim's built-in terminal REPL.
-- **Close the REPL:** press `<leader>rq` (`close_repl`) or run `:JupytextCloseRepl [lang]`. REPLs also auto-close on `:bd`/`:bw` and `:q` when `repl_auto_close = true`.
+- **Run a code block:** press `<leader>jb` (`send_block`) inside a fenced markdown/MyST/Quarto block or `# %%` cell to run it in Neovim's built-in terminal REPL.
+- **Close the REPL:** press `<leader>jq` (`close_repl`) or run `:JupytextCloseRepl [lang]`. REPLs also auto-close on `:bd`/`:bw` and `:q` when `repl_auto_close = true`.
 - **Inline PNG images (Neovim 0.13+):** displays saved `image/png` cell outputs, `attachment:` images, and local `.png` links automatically when `images = true`. Images refresh on save (`:w`), or run `:JupytextRefresh` (`:JupytextRefresh!` to reload the notebook from disk).
 
 > [!WARNING]
@@ -74,8 +74,8 @@ opts = {
   sync_patterns = { '*.md', '*.py', '*.jl', '*.R', '*.Rmd', '*.qmd' },
   autosync = true,
   handle_url_schemes = true,
-  send_block = '<leader>rb',
-  close_repl = '<leader>rq',
+  send_block = '<leader>jb',
+  close_repl = '<leader>jq',
   repl_auto_close = true,
   repl_open_cmd = 'botright vsplit | vertical resize 70',
   repl_commands = {},

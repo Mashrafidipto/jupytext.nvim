@@ -255,7 +255,7 @@ describe('built-in terminal REPL', function()
     local ipynb_file = notebooks .. 'unpaired.ipynb'
     local leader = vim.g.mapleader or '\\'
 
-    j.setup({ format = 'markdown', send_block = '<leader>rb', close_repl = '<leader>rq' })
+    j.setup({ format = 'markdown', send_block = '<leader>jb', close_repl = '<leader>jq' })
     vim.g.jupytext_send_block = '<leader>gs'
     vim.g.jupytext_close_repl = '<leader>gx'
     vim.cmd('edit ' .. ipynb_file)

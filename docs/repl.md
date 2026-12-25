@@ -4,8 +4,8 @@
 
 ## Usage
 
-- Press `<leader>rb` (configurable via `send_block`) inside a code cell to send it to the matching REPL split. Focus stays in the notebook window, REPL output auto-scrolls, and hidden live REPL buffers reopen automatically.
-- Press `<leader>rq` (configurable via `close_repl`) or run `:JupytextCloseRepl [lang]` to close opened REPL terminal(s).
+- Press `<leader>jb` (configurable via `send_block`) inside a code cell to send it to the matching REPL split. Focus stays in the notebook window, REPL output auto-scrolls, and hidden live REPL buffers reopen automatically.
+- Press `<leader>jq` (configurable via `close_repl`) or run `:JupytextCloseRepl [lang]` to close opened REPL terminal(s).
 - Lua API:
   - `require('jupytext.repl').send_block(bufnr, metadata)`
   - `require('jupytext.repl').close(bufnr, lang)`

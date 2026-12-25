@@ -14,8 +14,8 @@ require('jupytext').setup({
   sync_patterns = { '*.md', '*.py', '*.jl', '*.R', '*.Rmd', '*.qmd' },
   autosync = true,
   handle_url_schemes = true,
-  send_block = '<leader>rb',
-  close_repl = '<leader>rq',
+  send_block = '<leader>jb',
+  close_repl = '<leader>jq',
   repl_auto_close = true,
   repl_open_cmd = 'botright vsplit | vertical resize 70',
   repl_commands = {},
@@ -79,11 +79,11 @@ If `true`, registers `BufReadPost`, `BufWritePre`, and `BufWritePost` handlers t
 
 ### `send_block`
 
-Normal-mode buffer-local keymap on `.ipynb` buffers to send the code block under the cursor to Neovim's built-in terminal REPL (defaults to `'<leader>rb'`). Set to `false` or `''` to disable.
+Normal-mode buffer-local keymap on `.ipynb` buffers to send the code block under the cursor to Neovim's built-in terminal REPL (defaults to `'<leader>jb'`). Set to `false` or `''` to disable.
 
 ### `close_repl`
 
-Normal-mode buffer-local keymap on `.ipynb` buffers to stop and close REPL terminal(s) opened from that buffer (defaults to `'<leader>rq'`). Set to `false` or `''` to disable. The buffer-local `:JupytextCloseRepl [lang]` command is always registered.
+Normal-mode buffer-local keymap on `.ipynb` buffers to stop and close REPL terminal(s) opened from that buffer (defaults to `'<leader>jq'`). Set to `false` or `''` to disable. The buffer-local `:JupytextCloseRepl [lang]` command is always registered.
 
 ### `repl_auto_close`
 
