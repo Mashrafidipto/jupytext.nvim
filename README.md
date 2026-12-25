@@ -22,6 +22,10 @@ Prerequisites
 
 The [`jupytext` command line utility](https://github.com/mwouts/jupytext) must be installed.
 
+Optionally, [`iron.nvim`](https://github.com/Vigemus/iron.nvim) can be installed to send code blocks directly from `.ipynb` buffers to an interactive REPL (see [Usage](#usage)).
+
+Inline PNG image display uses Neovim 0.13's built-in experimental `vim.ui.img` API (Kitty graphics protocol); no extra image plugin is needed on supported terminals.
+
 After following the [installation](#installation) instructions, the `:checkhealth jupytext` command can be used inside Neovim to verify the prerequisites.
 
 
@@ -38,13 +42,53 @@ Use the following plugin specification:
 {
     'goerz/jupytext.nvim',
     version = '0.2.0',
+    dependencies = {
+        { 'Vigemus/iron.nvim', optional = true },
+    },
     opts = {},  -- see Options
 }
 ```
 
+If you want to send code blocks to a REPL with `<leader>rb`, also install and configure `iron.nvim` (note that `repl_definition` must be placed inside `config`):
+
+```lua
+{
+    'Vigemus/iron.nvim',
+    config = function()
+        local common = require('iron.fts.common')
+        require('iron.core').setup({
+            config = {
+                repl_open_cmd = require('iron.view').split.vertical(70),
+                repl_definition = {
+                    python = {
+                        command = { 'ipython', '--no-autoindent' },
+                        format = common.bracketed_paste_python,
+                    },
+                    julia = {
+                        command = { 'julia', '-q' },
+                    },
+                },
+            },
+        })
+    end,
+}
+```
+
+### `vim.pack` (Neovim 0.12+)
+
+```lua
+vim.pack.add({
+    'https://github.com/goerz/jupytext.nvim',
+    'https://github.com/Vigemus/iron.nvim', -- optional, for sending code blocks
+})
+require('jupytext').setup({})
+```
+
+Configure `iron.nvim` separately using `require('iron.core').setup(...)` with `repl_definition` inside `config` as shown above.
+
 ### Manual setup
 
-If you are not using a package manager, copy the `lua/jupytext.lua` file into your runtime folder (e.g., `~/.config/nvim/`). Then, in your `init.lua` file, call `require("jupytext").setup(opts)` where `opts` is a table that may contain any of the keys listed in [Options](#options).
+If you are not using a package manager, copy `lua/jupytext.lua`, `lua/jupytext/` (`health.lua`, `iron.lua`, and `image.lua`), and `data/template.ipynb` into your runtime folder (e.g., `~/.config/nvim/`), preserving the directory layout. Then, in your `init.lua` file, call `require("jupytext").setup(opts)` where `opts` is a table that may contain any of the keys listed in [Options](#options). Optionally install [`iron.nvim`](https://github.com/Vigemus/iron.nvim) as well if you want to send code blocks to a REPL.
 
 
 Options
@@ -62,6 +106,9 @@ opts = {
   sync_patterns = { '*.md', '*.py', '*.jl', '*.R', '*.Rmd', '*.qmd' },
   autosync = true,
   handle_url_schemes = true,
+  iron_send_block = '<leader>rb',
+  images = true,
+  image_max_height = 20,
 }
 ```
 
@@ -116,6 +163,20 @@ If `true` (recommended), enable automatic synchronization for files paired via t
 
 If `true`, set up [`BufReadPost`](https://neovim.io/doc/user/autocmd.html#BufReadPost), [`BufWritePre`](https://neovim.io/doc/user/autocmd.html#BufWritePre), and [`BufWritePost`](https://neovim.io/doc/user/autocmd.html#BufWritePost) handlers for buffers with a URL scheme name (like `oil-ssh://hostname/path/to/file.ipynb`). This converts the buffer content from and to the `ipynb` representation under the assumption that some other plugin is responsible for reading and writing the buffer. See [Compatibility](#compatibility) for details.
 
+#### `iron_send_block`
+
+Normal-mode buffer-local keymap set on `.ipynb` buffers to send the code block under the cursor to an [`iron.nvim`](https://github.com/Vigemus/iron.nvim) REPL (defaults to `'<leader>rb'`). Set to `false` (or `''`) to disable the mapping, or to another key string to remap it. Can also be overridden per buffer with `b:jupytext_iron_send_block` before loading the file.
+
+`iron.nvim` is an optional dependency: if it is not installed, `jupytext.nvim` continues to work normally and pressing the keymap displays an error notification.
+
+#### `images`
+
+If `true`, display inline PNG images inside `.ipynb` buffers using Neovim 0.13's built-in `vim.ui.img` API (experimental, Kitty graphics protocol). Has no effect on older Neovim versions or terminals without Kitty graphics support. Can be overridden per buffer with `b:jupytext_images`.
+
+#### `image_max_height`
+
+Maximum display height in terminal rows for each inline PNG image (defaults to `20`). Width scales proportionally while staying within the current window width. Can be overridden per buffer with `b:jupytext_image_max_height`.
+
 
 Usage
 =====
@@ -125,6 +186,28 @@ When opening an `.ipynb` file, this plugin will inject itself into the loading p
 On saving (on [`BufWriteCmd`](https://neovim.io/doc/user/autocmd.html#BufWriteCmd)), the original `.ipynb` file will be updated by piping the content of the current buffer back into `jupytext`. With the default `update` setting, this will keep existing outputs and metadata in the notebook. When saving the buffer to a new file, it will be converted if the filename has an `.ipynb` extension. Otherwise, the buffer will be written unchanged.
 
 Files that have a URL scheme in their name are converted in a less efficient manner based on their buffer content, if `handle_url_schemes = true`. See [Compatibility](#compatibility) for details.
+
+### Sending code blocks with iron.nvim
+
+If the optional [`iron.nvim`](https://github.com/Vigemus/iron.nvim) plugin is installed, place your cursor inside a code cell in an `.ipynb` buffer and press `<leader>rb` (configurable via `iron_send_block`) to send that cell to the matching REPL.
+
+- **Markdown formats (`format = 'markdown'`, `md:myst`, `qmd`):** sends only the lines strictly between the surrounding ```` ``` ```` or `~~~` fences (never the fence lines themselves) and routes the block using the fence's language tag (falling back to `metadata.kernelspec.language` when omitted or for MyST `{code-cell}` blocks). `ipython*` and `python*` tags normalize to `python`, and Quarto/RMarkdown chunk headers such as `{python, echo=FALSE}` are supported.
+- **Script percent format (`# %%`):** sends the lines in the current code cell and skips `# %% [markdown]` / `# %% [raw]` cells.
+- **No `iron.nvim` installed:** opening, editing, and saving `.ipynb` files works normally; pressing `<leader>rb` notifies you that `iron.nvim` is an optional dependency.
+
+You can also invoke the helper directly from Lua via `require('jupytext.iron').send_block()`.
+
+Note: if you manually attach a different REPL to the buffer via `:IronAttach`, `iron.nvim` routes sends to that attached REPL regardless of the block's fence language.
+
+### Displaying PNG images (Neovim 0.13+)
+
+On Neovim 0.13+ in a terminal supporting the Kitty graphics protocol (check with `:checkhealth jupytext`), `jupytext.nvim` automatically reserves blank virtual lines and renders PNG images via `vim.ui.img` for:
+
+- **Code cell outputs:** `image/png` entries in `execute_result` / `display_data` outputs of the `.ipynb` JSON, placed below the corresponding code cell (in both markdown fenced formats and `# %%` percent format).
+- **Markdown attachments:** `![alt](attachment:name.png)` references backed by `cell.attachments[name]['image/png']`.
+- **Local PNG links:** `![alt](path/to/image.png)` links in markdown cells (resolved relative to the notebook directory).
+
+Because `vim.ui.img` is experimental and does not yet support partial cropping, an image is temporarily hidden while it is scrolled partially outside the window viewport and automatically shown again when fully visible. Note that `jupytext.nvim` only displays saved `image/png` outputs read from the `.ipynb` JSON when opening the file; executing code via `iron.nvim` does not write new outputs back into the notebook. You can manage display manually from Lua via `require('jupytext.image').render(bufnr)`, `require('jupytext.image').hide(bufnr)`, and `require('jupytext.image').clear(bufnr)`.
 
 
 Paired Files

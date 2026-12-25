@@ -41,12 +41,25 @@ M.opts = {
   sync_patterns = { '*.md', '*.py', '*.jl', '*.R', '*.Rmd', '*.qmd' },
   autosync = true,
   handle_url_schemes = true,
+  iron_send_block = '<leader>rb',
+  images = true,
+  image_max_height = 20,
   async_write = true, -- undocumented (for testing)
 }
 
+function M.set_iron_keymap(bufnr, metadata)
+  local keymap = M.get_option('iron_send_block')
+  if type(keymap) == 'string' and keymap ~= '' then
+    vim.keymap.set('n', keymap, function()
+      require('jupytext.iron').send_block(bufnr, metadata)
+    end, { buffer = bufnr, silent = true, desc = 'Send code block to iron.nvim REPL' })
+  end
+end
+
 M.setup = function(opts)
+  opts = opts or {}
   for key, value in pairs(opts) do
-    if not M.opts[key] then
+    if M.opts[key] == nil then
       vim.notify('Invalid option for jupytext.nvim: ' .. key, vim.log.levels.ERROR)
     end
     M.opts[key] = value
@@ -71,7 +84,7 @@ M.setup = function(opts)
       end
       vim.cmd.doautocmd({ args = { 'BufReadPre', ipynb_file }, mods = { emsg_silent = true } })
       local bufnr = args.buf
-      local metadata = M.open_notebook(ipynb_file, bufnr)
+      local metadata, json_lines = M.open_notebook(ipynb_file, bufnr)
       local stat = vim.uv.fs_stat(ipynb_file)
       if stat then
         vim.b.mtime = stat.mtime
@@ -123,6 +136,10 @@ M.setup = function(opts)
         })
       end
 
+      M.set_iron_keymap(bufnr, metadata)
+      if M.get_option('images') then
+        require('jupytext.image').attach(bufnr, ipynb_file, json_lines, metadata)
+      end
       vim.cmd.doautocmd({ args = { 'BufReadPost', ipynb_file }, mods = { emsg_silent = true } })
     end,
   })
@@ -215,6 +232,10 @@ M.setup = function(opts)
         end
         vim.b.jupytext_autosync = false
         vim.b.jupytext_async_write = false
+        M.set_iron_keymap(bufnr, metadata)
+        if M.get_option('images') then
+          require('jupytext.image').attach(bufnr, url, json_lines, metadata)
+        end
 
         local buf_augroup = 'JupytextPlugin' .. bufnr
         vim.api.nvim_create_augroup(buf_augroup, { clear = true })
@@ -345,7 +366,7 @@ function M.open_notebook(ipynb_file, bufnr)
   vim.api.nvim_set_option_value('modified', false, { buf = bufnr })
   print('"' .. ipynb_file .. '" via jupytext with format: ' .. format)
   vim.cmd('redraw')
-  return metadata
+  return metadata, json_lines
 end
 
 -- Call `jupytext --sync` or `jupytext --set-formats` for the given ipynb file

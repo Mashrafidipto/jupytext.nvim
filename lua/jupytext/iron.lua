@@ -1,0 +1,233 @@
+local M = {}
+
+local MARKDOWN_FILETYPES = {
+  markdown = true,
+  quarto = true,
+  rmd = true,
+}
+
+local function normalize_language(lang)
+  if not lang or lang == '' then
+    return nil
+  end
+  lang = lang:lower()
+  if lang:match('^ipython%d*$') or lang:match('^python%d*$') then
+    return 'python'
+  end
+  return lang
+end
+
+local function get_kernel_language(bufnr, metadata)
+  if metadata and metadata.kernelspec and metadata.kernelspec.language then
+    return normalize_language(metadata.kernelspec.language)
+  end
+  local ok, yamldata = pcall(require('jupytext').get_yamldata, bufnr)
+  if ok and yamldata then
+    if
+      yamldata.jupyter
+      and yamldata.jupyter.kernelspec
+      and yamldata.jupyter.kernelspec.language
+    then
+      return normalize_language(yamldata.jupyter.kernelspec.language)
+    elseif yamldata.kernelspec and yamldata.kernelspec.language then
+      return normalize_language(yamldata.kernelspec.language)
+    end
+  end
+  return nil
+end
+
+local function parse_fence_language(info, bufnr, metadata)
+  local trimmed = vim.trim(info or '')
+  local lang = nil
+
+  -- MyST directive: ```{code-cell} ipython3
+  local directive, rest = trimmed:match('^{%s*([%w_%-]+)%s*}%s*(.*)$')
+  if directive then
+    if directive == 'code-cell' then
+      lang = rest:match('^([%w_%-+]+)')
+    else
+      lang = directive
+    end
+  else
+    -- Quarto / RMarkdown chunk header: ```{python, echo=FALSE}
+    local chunk_lang = trimmed:match('^{%s*([%w_%-]+)')
+    if chunk_lang then
+      lang = chunk_lang
+    else
+      -- Standard Markdown fenced block: ```python
+      lang = trimmed:match('^([%w_%-+]+)')
+    end
+  end
+
+  return normalize_language(lang) or get_kernel_language(bufnr, metadata)
+end
+
+local function strip_indent(line, indent_len)
+  if indent_len == 0 then
+    return line
+  end
+  local leading = line:match('^(%s*)')
+  local remove = math.min(#leading, indent_len)
+  return line:sub(remove + 1)
+end
+
+function M.extract_fenced_block(lines, row, bufnr, metadata)
+  local open_idx = nil
+  local fence_char = nil
+  local fence_len = 0
+  local fence_indent = ''
+  local fence_info = ''
+
+  for i, line in ipairs(lines) do
+    if not open_idx then
+      local indent, fence, info = line:match('^(%s*)(```+)(.*)$')
+      if not fence then
+        indent, fence, info = line:match('^(%s*)(~~~+)(.*)$')
+      end
+      if fence then
+        local char = fence:sub(1, 1)
+        if not (char == '`' and info:find('`', 1, true)) then
+          open_idx = i
+          fence_char = char
+          fence_len = #fence
+          fence_indent = indent
+          fence_info = info
+        end
+      end
+    else
+      local closing = line:match('^%s*(' .. fence_char .. '+)%s*$')
+      if closing and #closing >= fence_len then
+        if row >= open_idx and row <= i then
+          local block_lines = {}
+          for j = open_idx + 1, i - 1 do
+            table.insert(block_lines, strip_indent(lines[j], #fence_indent))
+          end
+          return {
+            lines = block_lines,
+            lang = parse_fence_language(fence_info, bufnr, metadata),
+            start_line = open_idx + 1,
+            end_line = i - 1,
+          }
+        end
+        open_idx = nil
+      end
+    end
+  end
+
+  if open_idx and row >= open_idx then
+    return nil, 'Unclosed code block'
+  end
+  return nil, 'Cursor is not inside a code block'
+end
+
+local function is_percent_marker(line)
+  return line:match('^%s*#%s*%%%%')
+    or line:match('^%s*//%s*%%%%')
+    or line:match('^%s*%%%s*%%%%')
+    or line:match('^%s*%-%-%s*%%%%')
+end
+
+function M.extract_percent_block(lines, row, bufnr, metadata)
+  local start_marker = nil
+  for i = row, 1, -1 do
+    if is_percent_marker(lines[i]) then
+      start_marker = i
+      break
+    end
+  end
+  if not start_marker then
+    return nil, 'Cursor is not inside a code cell'
+  end
+
+  local header = lines[start_marker]:lower()
+  if header:find('%[markdown%]') or header:find('%[raw%]') then
+    return nil, 'Cursor is not inside a code cell'
+  end
+
+  local end_line = #lines
+  for i = row + 1, #lines do
+    if is_percent_marker(lines[i]) then
+      end_line = i - 1
+      break
+    end
+  end
+
+  local block_lines = {}
+  local start_line = start_marker + 1
+  for i = start_line, end_line do
+    table.insert(block_lines, lines[i])
+  end
+
+  local lang = get_kernel_language(bufnr, metadata) or normalize_language(vim.bo[bufnr].filetype)
+  return {
+    lines = block_lines,
+    lang = lang,
+    start_line = start_line,
+    end_line = end_line,
+  }
+end
+
+function M.get_code_block(bufnr, row, metadata)
+  bufnr = bufnr or vim.api.nvim_get_current_buf()
+  row = row or vim.api.nvim_win_get_cursor(0)[1]
+  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  local ft = vim.bo[bufnr].filetype
+
+  if MARKDOWN_FILETYPES[ft] then
+    return M.extract_fenced_block(lines, row, bufnr, metadata)
+  end
+
+  local block, err = M.extract_percent_block(lines, row, bufnr, metadata)
+  if block then
+    return block
+  end
+  return nil, err
+end
+
+local function is_blank_block(lines)
+  for _, line in ipairs(lines) do
+    if line:match('%S') then
+      return false
+    end
+  end
+  return true
+end
+
+function M.send_block(bufnr, metadata)
+  local ok, iron = pcall(require, 'iron.core')
+  if not ok then
+    vim.notify(
+      'iron.nvim is required to send code blocks. Install Vigemus/iron.nvim as an optional dependency.',
+      vim.log.levels.ERROR
+    )
+    return false
+  end
+
+  bufnr = bufnr or vim.api.nvim_get_current_buf()
+  local row = vim.api.nvim_win_get_cursor(0)[1]
+  local block, err = M.get_code_block(bufnr, row, metadata)
+  if not block then
+    vim.notify(err or 'Cursor is not inside a code block', vim.log.levels.WARN)
+    return false
+  end
+
+  if is_blank_block(block.lines) then
+    vim.notify('Code block is empty', vim.log.levels.WARN)
+    return false
+  end
+
+  if not block.lang or block.lang == '' then
+    vim.notify('Could not determine language for code block', vim.log.levels.ERROR)
+    return false
+  end
+
+  local send_ok, send_err = pcall(iron.send, block.lang, block.lines)
+  if not send_ok then
+    vim.notify(tostring(send_err), vim.log.levels.ERROR)
+    return false
+  end
+
+  return true
+end
+
+return M
