@@ -44,8 +44,11 @@ local default_opts = {
   sync_patterns = { '*.md', '*.py', '*.jl', '*.R', '*.Rmd', '*.qmd' },
   autosync = true,
   handle_url_schemes = true,
-  iron_send_block = '<leader>rb',
-  iron_auto_close = true,
+  send_block = '<leader>rb',
+  close_repl = '<leader>rq',
+  repl_auto_close = true,
+  repl_open_cmd = 'botright vsplit | vertical resize 70',
+  repl_commands = {},
   images = true,
   image_max_height = 20,
   async_write = true, -- undocumented (for testing)
@@ -54,13 +57,31 @@ local default_opts = {
 -- Active plugin options
 M.opts = vim.deepcopy(default_opts)
 
-function M.set_iron_keymap(bufnr, metadata)
-  local keymap = M.get_option('iron_send_block', bufnr)
-  if type(keymap) == 'string' and keymap ~= '' then
-    vim.keymap.set('n', keymap, function()
-      require('jupytext.iron').send_block(bufnr, metadata)
-    end, { buffer = bufnr, silent = true, desc = 'Send code block to iron.nvim REPL' })
+function M.set_repl_keymap(bufnr, metadata)
+  local send_key = M.get_option('send_block', bufnr)
+  if type(send_key) == 'string' and send_key ~= '' then
+    vim.keymap.set('n', send_key, function()
+      require('jupytext.repl').send_block(bufnr, metadata)
+    end, { buffer = bufnr, silent = true, desc = 'Send code block to REPL terminal' })
   end
+  local close_key = M.get_option('close_repl', bufnr)
+  if type(close_key) == 'string' and close_key ~= '' then
+    vim.keymap.set('n', close_key, function()
+      require('jupytext.repl').close(bufnr)
+    end, { buffer = bufnr, silent = true, desc = 'Close REPL terminal' })
+  end
+  vim.api.nvim_buf_create_user_command(bufnr, 'JupytextCloseRepl', function(opts)
+    local lang = opts.fargs[1]
+    if lang and lang ~= '' then
+      require('jupytext.repl').close(bufnr, lang)
+    else
+      require('jupytext.repl').close(bufnr)
+    end
+  end, {
+    nargs = '?',
+    force = true,
+    desc = 'Close REPL terminal(s) opened from this notebook',
+  })
 end
 
 M.setup = function(opts)
@@ -147,7 +168,7 @@ M.setup = function(opts)
         })
       end
 
-      M.set_iron_keymap(bufnr, metadata)
+      M.set_repl_keymap(bufnr, metadata)
       if M.get_option('images', bufnr) then
         require('jupytext.image').attach(bufnr, ipynb_file, json_lines, metadata)
       end
@@ -255,7 +276,7 @@ M.setup = function(opts)
         end
         vim.b[bufnr].jupytext_autosync = false
         vim.b[bufnr].jupytext_async_write = false
-        M.set_iron_keymap(bufnr, metadata)
+        M.set_repl_keymap(bufnr, metadata)
         if M.get_option('images', bufnr) then
           require('jupytext.image').attach(bufnr, url, json_lines, metadata)
         end
@@ -370,7 +391,7 @@ function M.open_notebook(ipynb_file, bufnr)
   print('Loading via jupytext…')
   local autosync = M.get_option('autosync', bufnr)
   if source_file and autosync then
-    M.sync(source_file)
+    M.sync(source_file, nil, nil, bufnr)
   end
   local json_lines = {}
   if source_file == nil then
@@ -416,8 +437,8 @@ function M.open_notebook(ipynb_file, bufnr)
 end
 
 -- Call `jupytext --sync` or `jupytext --set-formats` for the given ipynb file
-function M.sync(ipynb_file, asynchronous, formats)
-  local jupytext = M.get_option('jupytext')
+function M.sync(ipynb_file, asynchronous, formats, bufnr)
+  local jupytext = M.get_option('jupytext', bufnr)
   local cmd
   if formats then
     cmd = { jupytext, '--set-formats', formats, ipynb_file }
@@ -515,7 +536,7 @@ function M.write_notebook(ipynb_file, metadata, bufnr, on_done)
         end)
       end
       if autosync and write_in_place and formats then
-        M.sync(ipynb_file, async_write, formats)
+        M.sync(ipynb_file, async_write, formats, bufnr)
         -- without autosync, the written file will be unpaired
       end
     else

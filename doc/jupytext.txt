@@ -30,9 +30,10 @@ relative to the original vimscript version.
 The `jupytext` command line utility <https://github.com/mwouts/jupytext> must
 be installed.
 
-Optionally, `iron.nvim` <https://github.com/Vigemus/iron.nvim> can be
-installed to send code blocks directly from `.ipynb` buffers to an interactive
-REPL (see |jupytext-usage|).
+Optionally, install language REPLs (e.g., `ipython`/`python3`, `julia`, `R`,
+`node`, `lua`, etc.) or `jupyter-console` to send code blocks directly from
+`.ipynb` buffers using Neovim’s built-in terminal (no extra plugin required;
+see |jupytext-usage|).
 
 Inline PNG image display uses Neovim 0.13’s built-in experimental
 `vim.ui.img` API (Kitty graphics protocol); no extra image plugin is needed on
@@ -57,37 +58,7 @@ Use the following plugin specification:
     {
         'goerz/jupytext.nvim',
         version = '0.2.0',
-        dependencies = {
-            { 'Vigemus/iron.nvim', optional = true },
-        },
         opts = {},  -- see Options
-    }
-<
-
-If you want to send code blocks to a REPL with `<leader>rb`, also install and
-configure `iron.nvim` (note that `repl_definition` must be placed inside
-`config`):
-
->lua
-    {
-        'Vigemus/iron.nvim',
-        config = function()
-            local common = require('iron.fts.common')
-            require('iron.core').setup({
-                config = {
-                    repl_open_cmd = require('iron.view').split.vertical(70),
-                    repl_definition = {
-                        python = {
-                            command = { 'ipython', '--no-autoindent' },
-                            format = common.bracketed_paste_python,
-                        },
-                        julia = {
-                            command = { 'julia', '-q' },
-                        },
-                    },
-                },
-            })
-        end,
     }
 <
 
@@ -97,25 +68,19 @@ vim.pack (Neovim 0.12+) ~
 >lua
     vim.pack.add({
         'https://github.com/goerz/jupytext.nvim',
-        'https://github.com/Vigemus/iron.nvim', -- optional, for sending code blocks
     })
     require('jupytext').setup({})
 <
-
-Configure `iron.nvim` separately using `require('iron.core').setup(...)` with
-`repl_definition` inside `config` as shown above.
 
 
 Manual setup ~
 
 If you are not using a package manager, copy `lua/jupytext.lua`,
-`lua/jupytext/` (`health.lua`, `iron.lua`, and `image.lua`), and
+`lua/jupytext/` (`health.lua`, `repl.lua`, and `image.lua`), and
 `data/template.ipynb` into your runtime folder (e.g., `~/.config/nvim/`),
 preserving the directory layout. Then, in your `init.lua` file, call
 `require("jupytext").setup(opts)` where `opts` is a table that may contain any
-of the keys listed in |jupytext-options|. Optionally install `iron.nvim`
-<https://github.com/Vigemus/iron.nvim> as well if you want to send code blocks
-to a REPL.
+of the keys listed in |jupytext-options|.
 
 
 ==============================================================================
@@ -126,18 +91,44 @@ The default options are:
 >lua
     opts = {
       jupytext = 'jupytext',
-      format = "markdown",
+      format = 'markdown',
       update = true,
-      filetype = require("jupytext").get_filetype,
-      new_template = require("jupytext").default_new_template(),
+      filetype = require('jupytext').get_filetype,
+      new_template = require('jupytext').default_new_template(),
       sync_patterns = { '*.md', '*.py', '*.jl', '*.R', '*.Rmd', '*.qmd' },
       autosync = true,
       handle_url_schemes = true,
-      iron_send_block = '<leader>rb',
-      iron_auto_close = true,
+      send_block = '<leader>rb',
+      close_repl = '<leader>rq',
+      repl_auto_close = true,
+      repl_open_cmd = 'botright vsplit | vertical resize 70',
+      repl_commands = {},
       images = true,
       image_max_height = 20,
     }
+<
+
+Every option can be configured in `require('jupytext').setup(opts)`,
+overridden globally via `g:jupytext_<option>`, or overridden per buffer via
+`b:jupytext_<option>` (for read-time options such as `format`, `send_block`,
+`close_repl`, and `images`, set `b:jupytext_<option>` before loading the
+`.ipynb` file).
+
+Example customizing keybindings, REPL layout/commands, and images:
+
+>lua
+    require('jupytext').setup({
+      send_block = '<leader>jr',
+      close_repl = '<leader>jx',
+      repl_auto_close = false,
+      repl_open_cmd = 'botright split | resize 15',
+      repl_commands = {
+        py = { cmd = { 'python3' }, env = { PYTHON_BASIC_REPL = '1' }, send_mode = 'python_normalized' },
+        sql = false, -- disable built-in SQL REPL / jupyter-console fallback
+      },
+      images = true,
+      image_max_height = 15,
+    })
 <
 
 
@@ -249,31 +240,55 @@ plugin is responsible for reading and writing the buffer. See
 |jupytext-compatibility| for details.
 
 
-`iron_send_block`                                   *jupytext-iron_send_block*
+`send_block`                                             *jupytext-send_block*
 
 Normal-mode buffer-local keymap set on `.ipynb` buffers to send the code block
-under the cursor to an `iron.nvim` <https://github.com/Vigemus/iron.nvim> REPL
-(defaults to `'<leader>rb'`). Set to `false` (or `''`) to disable the mapping,
-or to another key string to remap it. Can also be overridden per buffer with
-`b:jupytext_iron_send_block` before loading the file.
-
-`iron.nvim` is an optional dependency: if it is not installed, `jupytext.nvim`
-continues to work normally and pressing the keymap displays an error
-notification.
+under the cursor to Neovim’s built-in terminal REPL (defaults to
+`'<leader>rb'`). Set to `false` (or `''`) to disable the mapping, or to
+another key string to remap it. Can also be overridden per buffer with
+`b:jupytext_send_block` before loading the file.
 
 
-`iron_auto_close`                                   *jupytext-iron_auto_close*
+`close_repl`                                             *jupytext-close_repl*
 
-If `true` (default), automatically stop and close an `iron.nvim`
-<https://github.com/Vigemus/iron.nvim> REPL opened via `iron_send_block` when:
+Normal-mode buffer-local keymap set on `.ipynb` buffers to stop and close REPL
+terminal(s) opened from that buffer (defaults to `'<leader>rq'`). Set to
+`false` (or `''`) to disable the mapping. Can also be overridden per buffer
+with `b:jupytext_close_repl`. The buffer-local `:JupytextCloseRepl [lang]`
+command is also always available.
+
+
+`repl_auto_close`                                   *jupytext-repl_auto_close*
+
+If `true` (default), automatically stop and close a REPL terminal opened via
+`send_block` when:
 
 - The notebook buffer is deleted/wiped (`:bd` / `:bw`) and no other tracked
   notebook or loaded buffer of that language is using the REPL.
-- You run `:q` / `:wq` in the notebook window and only tracked `iron.nvim`
-  REPL windows remain on the current tabpage.
+- You run `:q` / `:wq` in the notebook window and only tracked REPL windows
+  remain on the current tabpage.
 
-Set to `false` to leave `iron.nvim` REPLs running, or override per buffer with
-`b:jupytext_iron_auto_close`.
+Set to `false` to leave REPL terminals running until you close them manually
+with `close_repl` / `:JupytextCloseRepl`, or override per buffer with
+`b:jupytext_repl_auto_close`.
+
+
+`repl_open_cmd`                                       *jupytext-repl_open_cmd*
+
+Command string (defaults to `'botright vsplit | vertical resize 70'`) or
+`function(repl_bufnr)` returning a window ID used to open the built-in REPL
+split. Can be overridden per buffer with `b:jupytext_repl_open_cmd`.
+
+
+`repl_commands`                                       *jupytext-repl_commands*
+
+Optional table mapping language names or shorthand aliases (e.g., `'python'`,
+`'py'`, `'julia'`, `'r'`, `'c++'`) to custom REPL specs overriding the
+built-in defaults. Each value can be a command list (`{ 'my-repl', '--flag'
+}`), a spec table (`{ cmd = { ... }, env = { ... }, send_mode = 'bracketed' |
+'python_normalized' | 'plain' }`), a list of candidate specs, a
+`function(lang, bufnr, metadata)`, or `false` to disable that language’s
+built-in REPL and `jupyter-console` fallback.
 
 
 `images`                                                     *jupytext-images*
@@ -311,40 +326,50 @@ manner based on their buffer content, if `handle_url_schemes = true`. See
 |jupytext-compatibility| for details.
 
 
-Sending code blocks with iron.nvim ~
+Sending code blocks to the built-in terminal ~
 
-If the optional `iron.nvim` <https://github.com/Vigemus/iron.nvim> plugin is
-installed, place your cursor inside a code cell in an `.ipynb` buffer and
-press `<leader>rb` (configurable via `iron_send_block`) to send that cell to
-the matching REPL.
+Place your cursor inside a code cell in an `.ipynb` buffer and press
+`<leader>rb` (configurable via `send_block`) to open a REPL split in
+Neovim’s built-in terminal and send that cell to it. Press `<leader>rq`
+(configurable via `close_repl`) or run `:JupytextCloseRepl [lang]` to close
+the REPL terminal.
 
 - **Markdown formats (format = 'markdown', md:myst, qmd):** sends only the
   lines strictly between the surrounding ````` or `~~~` fences (never the
   fence lines themselves) and routes the block using the fence’s language
   tag (falling back to `metadata.kernelspec.language` when omitted or for MyST
-  `{code-cell}` blocks). `ipython*` and `python*` tags normalize to `python`,
-  and Quarto/RMarkdown chunk headers such as `{python, echo=FALSE}` are
-  supported.
+  `{code-cell}` blocks). Quarto/RMarkdown chunk headers such as `{python,
+  echo=FALSE}` are supported.
 - **Script percent format (# %%):** sends the lines in the current code cell
   and skips `# %% [markdown]` / `# %% [raw]` cells.
-- **No iron.nvim installed:** opening, editing, and saving `.ipynb` files
-  works normally; pressing `<leader>rb` notifies you that `iron.nvim` is an
-  optional dependency.
-- **Python block normalization:** if `iron.nvim` does not have a `format`
-  function configured for `python`, `jupytext.nvim` automatically strips blank
-  lines inside blocks (while preserving blank lines inside triple-quoted
-  strings), closes indented blocks before unindented statements, and appends a
-  blank line when the last line is indented so multi-line classes and
-  functions run cleanly in both `ipython` and `python3`. If you already
-  configure `format` (e.g., `bracketed_paste_python`), your lines are passed
-  through untouched.
+- **Languages & shorthand aliases:** includes built-in defaults for Python
+  (`ipython` / `ptipython` / `ptpython` / `python3` / `python`), Julia, R,
+  JavaScript, TypeScript, Ruby, Lua, Sh/Bash/Zsh/Fish/Csh/Tcsh/PowerShell,
+  Rust, Go, C/C++ (`cling`), C#, F#, Java (`jshell`), Kotlin, Scala, Groovy,
+  Haskell, OCaml, Elixir, Erlang, Clojure, Scheme, Racket, Common Lisp, Hy,
+  Janet, Fennel, Perl, PHP, Swift, Prolog, Forth, Tcl, Octave/MATLAB, SQL,
+  Maxima, Stata, Wolfram, Nix, and Fortran, plus common aliases
+  (`py`/`py3`/`ipython*`/`python*` -> `python`, `jl` -> `julia`, `js`/`node`
+  -> `javascript`, `ts` -> `typescript`, `rb` -> `ruby`, `rs` -> `rust`,
+  `bash`/`shell` -> `sh`, `c++`/`cxx`/`cc` -> `cpp`, `cs`/`c#` -> `csharp`,
+  `fs`/`f#` -> `fsharp`, `kt` -> `kotlin`, `sc` -> `scala`, `hs` -> `haskell`,
+  `ml` -> `ocaml`, `ex`/`exs` -> `elixir`, `erl` -> `erlang`,
+  `clj`/`cljs`/`cljc` -> `clojure`, `scm` -> `scheme`, `rkt` -> `racket`, `cl`
+  -> `lisp`, `pl` -> `perl`, `ps1`/`pwsh` -> `powershell`, `m`/`matlab` ->
+  `octave`, `sqlite`/`sqlite3` -> `sql`, `f90`/`f95`/`f03` -> `fortran`,
+  `mma`/`mathematica`/`wl` -> `wolfram`, `lean4` -> `lean`, etc.).
+- **Any other Jupyter kernel:** if no built-in or `repl_commands` executable
+  is found, falls back to `jupyter-console --kernel <name>` using the
+  notebook’s `kernelspec` or `jupyter kernelspec list --json`.
+- **Python multi-line handling:** uses bracketed paste for `ipython` /
+  `ptipython` / `ptpython` (preserving blank lines inside classes and
+  functions) and automatic block normalization for plain `python3` / `python`
+  (with `PYTHON_BASIC_REPL=1`).
 
-You can also invoke the helper directly from Lua via
-`require('jupytext.iron').send_block()`.
-
-Note: if you manually attach a different REPL to the buffer via `:IronAttach`,
-`iron.nvim` routes sends to that attached REPL regardless of the block’s
-fence language.
+You can also control REPLs directly from Lua via
+`require('jupytext.repl').send_block()`,
+`require('jupytext.repl').close(bufnr, lang)`, and
+`require('jupytext.repl').close_all()`.
 
 
 Displaying PNG images (Neovim 0.13+) ~
@@ -365,9 +390,10 @@ Because `vim.ui.img` is experimental and does not yet support partial
 cropping, an image is temporarily hidden while it is scrolled partially
 outside the window viewport and automatically shown again when fully visible.
 Note that `jupytext.nvim` only displays saved `image/png` outputs read from
-the `.ipynb` JSON when opening the file; executing code via `iron.nvim` does
-not write new outputs back into the notebook. You can manage display manually
-from Lua via `require('jupytext.image').render(bufnr)`,
+the `.ipynb` JSON when opening the file; executing code in the built-in
+terminal REPL does not write new outputs back into the notebook. You can
+manage display manually from Lua via
+`require('jupytext.image').render(bufnr)`,
 `require('jupytext.image').hide(bufnr)`, and
 `require('jupytext.image').clear(bufnr)`.
 

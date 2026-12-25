@@ -344,7 +344,11 @@ function M.render(bufnr)
   local win_bottom = wininfo.winrow + wininfo.height - 1
   local text_col = wininfo.wincol + wininfo.textoff
   local max_width = math.max(1, wininfo.width - wininfo.textoff)
-  local max_height = math.max(1, math.min(state.max_height or 20, wininfo.height - 1))
+  local ok_jp, jp = pcall(require, 'jupytext')
+  local configured_max_height = (ok_jp and jp.get_option('image_max_height', bufnr))
+    or state.max_height
+    or 20
+  local max_height = math.max(1, math.min(configured_max_height, wininfo.height - 1))
   local line_count = vim.api.nvim_buf_line_count(bufnr)
 
   for _, group in ipairs(state.groups) do

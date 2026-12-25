@@ -15,11 +15,24 @@ M.check = function()
     )
   end
 
-  local has_iron = pcall(require, 'iron.core')
-  if has_iron then
-    vim.health.ok('iron.nvim is available (optional, for sending code blocks)')
+  local repl = require('jupytext.repl')
+  local available = repl.available_languages()
+  local names = vim.tbl_keys(available)
+  table.sort(names)
+  if #names > 0 then
+    local parts = {}
+    for _, lang in ipairs(names) do
+      table.insert(parts, lang .. '=' .. available[lang])
+    end
+    vim.health.ok('Built-in terminal REPLs available: ' .. table.concat(parts, ', '))
   else
-    vim.health.info('iron.nvim is not installed (optional; required for iron_send_block)')
+    vim.health.info('No built-in REPL executables found on PATH (configure opts.repl_commands)')
+  end
+
+  if vim.fn.executable('jupyter-console') == 1 then
+    vim.health.ok('jupyter-console is available (fallback for any installed Jupyter kernel)')
+  else
+    vim.health.info('jupyter-console is not installed (optional fallback for extra Jupyter kernels)')
   end
 
   local image = require('jupytext.image')
