@@ -4,6 +4,8 @@ On Neovim 0.13+ in a terminal supporting the Kitty graphics protocol (verify wit
 
 > **Warning:** `vim.ui.img` is experimental and does not support partial cropping. When you move or scroll in a buffer, if an anchor line scrolls off the top or **even one row** of an image leaves the window viewport, the entire image is deleted and hidden — then re-transmitted when it scrolls fully back into view. This causes images to pop on/off and may flicker during scrolling.
 
+Images are automatically hidden while editing in Insert or Replace mode (`InsertEnter`) and shown again when returning to Normal mode (`InsertLeave`).
+
 ## Supported Sources
 
 - **Code cell outputs:** `image/png` entries in `execute_result` / `display_data` outputs from the `.ipynb` JSON, anchored below each code cell (in both markdown fenced formats and `# %%` percent format).

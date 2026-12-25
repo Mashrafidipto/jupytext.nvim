@@ -309,6 +309,12 @@ function M.clear(bufnr)
   buffers[bufnr] = nil
 end
 
+local function is_insert_mode()
+  local mode = vim.api.nvim_get_mode().mode
+  local first = mode:sub(1, 1)
+  return first == 'i' or first == 'R'
+end
+
 function M.render(bufnr)
   bufnr = bufnr or vim.api.nvim_get_current_buf()
   local state = buffers[bufnr]
@@ -316,6 +322,10 @@ function M.render(bufnr)
     return
   end
   if not M.is_available() then
+    return
+  end
+  if vim.api.nvim_get_current_buf() == bufnr and is_insert_mode() then
+    M.hide(bufnr)
     return
   end
 
@@ -488,11 +498,27 @@ function M.attach(bufnr, ipynb_file, json_lines, _)
       M.render(bufnr)
     end,
   })
-  vim.api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI' }, {
+  vim.api.nvim_create_autocmd('TextChanged', {
     group = augroup,
     buffer = bufnr,
     callback = function()
       M.render(bufnr)
+    end,
+  })
+  vim.api.nvim_create_autocmd('InsertEnter', {
+    group = augroup,
+    buffer = bufnr,
+    callback = function()
+      M.hide(bufnr)
+    end,
+  })
+  vim.api.nvim_create_autocmd('InsertLeave', {
+    group = augroup,
+    buffer = bufnr,
+    callback = function()
+      vim.schedule(function()
+        M.render(bufnr)
+      end)
     end,
   })
   vim.api.nvim_create_autocmd('BufWinLeave', {

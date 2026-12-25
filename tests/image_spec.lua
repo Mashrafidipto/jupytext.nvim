@@ -220,6 +220,97 @@ describe('jupytext.image', function()
     require('jupytext').setup({ image_max_height = 20 })
   end)
 
+  it('hides images in insert mode and restores them on InsertLeave', function()
+    local calls = { set = {}, del = {} }
+    local next_id = 200
+    rawset(vim.ui, 'img', {
+      set = function(data_or_id, opts)
+        table.insert(calls.set, { data_or_id = data_or_id, opts = opts })
+        if type(data_or_id) == 'string' then
+          next_id = next_id + 1
+          return next_id
+        end
+        return data_or_id
+      end,
+      get = function()
+        return nil
+      end,
+      del = function(id)
+        table.insert(calls.del, id)
+        return true
+      end,
+      _supported = function()
+        return true
+      end,
+    })
+    image.reset_support_cache()
+
+    local orig_list_uis = vim.api.nvim_list_uis
+    local orig_get_mode = vim.api.nvim_get_mode
+    local cur_mode = 'n'
+    vim.api.nvim_list_uis = function()
+      return { { stdout_tty = true } }
+    end
+    vim.api.nvim_get_mode = function()
+      return { mode = cur_mode, blocking = false }
+    end
+
+    local bufnr = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_option_value('filetype', 'markdown', { buf = bufnr })
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
+      '```python',
+      'plot()',
+      '```',
+    })
+    vim.api.nvim_set_current_buf(bufnr)
+    local json_lines = {
+      vim.json.encode({
+        cells = {
+          {
+            cell_type = 'code',
+            source = { 'plot()' },
+            outputs = {
+              {
+                output_type = 'display_data',
+                data = { ['image/png'] = PNG_4X2_B64 },
+              },
+            },
+          },
+        },
+      }),
+    }
+
+    require('jupytext').setup({ image_max_height = 10 })
+    assert.is_true(image.attach(bufnr, nil, json_lines, nil))
+    vim.wait(50, function()
+      return #calls.set >= 1
+    end, 10)
+    assert.is_true(#calls.set >= 1)
+    local initial_id = calls.set[1].data_or_id
+    assert.is_true(type(initial_id) == 'number' or type(initial_id) == 'string')
+    calls.set = {}
+    calls.del = {}
+
+    cur_mode = 'i'
+    vim.cmd.doautocmd({ args = { 'InsertEnter' }, mods = { emsg_silent = true } })
+    assert.are.same(calls.del, { 201 })
+    image.render(bufnr)
+    assert.are.same(#calls.set, 0)
+
+    cur_mode = 'n'
+    vim.cmd.doautocmd({ args = { 'InsertLeave' }, mods = { emsg_silent = true } })
+    vim.wait(200, function()
+      return #calls.set >= 1
+    end, 20)
+    assert.are.same(#calls.set, 1)
+    assert.is_true(type(calls.set[1].data_or_id) == 'string')
+
+    vim.api.nvim_get_mode = orig_get_mode
+    vim.api.nvim_list_uis = orig_list_uis
+    vim.api.nvim_buf_delete(bufnr, { force = true })
+    require('jupytext').setup({ image_max_height = 20 })
+  end)
+
   it('gracefully skips rendering when vim.ui.img is unavailable', function()
     -- vim.ui uses vim._defer_require, so rawset(..., false) prevents lazy reload
     rawset(vim.ui, 'img', false)
